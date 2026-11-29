@@ -44,7 +44,7 @@ carrier 现状：task 2（核心 domain 与 repository 迁移）的 ticket 已�
 ## 落定（2026-11-28，zj 拍板 = C）
 
 zj 选 **C**：search / ingest / routing 这批 Storage-bound 域函数**永久留 Python**，
-按 ADR-0014 写法在 **ADR-0015**（`docs/zj-adr/0015-storage-bound-adapters-permanent-python.md`）
+按 ADR-0014 写法在 **ADR-0015**（`docs/zj-adr/0018-rust-migration-destination-redefined.md`（原 ADR-0015 已退役迁 `docs/durable/`））
 定性为「工具编码边界导致的永久留置」。处置动作：
 
 1. tk-50 / tk-51 降级为「Rust 编排壳」，不作为 gated equivalence port；其 `external_hold`

@@ -46,5 +46,5 @@
 
 zj 拍板选项 A：`metrics_report(store)` 走 A 路径迁移（ticket 45 承载，f7 路径已验证）；
 其余 7 个永久留 Python（ADR-0014 定性「工具编码边界永久留置」）。ticket 15 关闭，
-lift 链解锁。详见 `docs/zj-adr/0014-q5-metrics-boundary-final.md` 与
+lift 链解锁。详见 `docs/zj-adr/0018-rust-migration-destination-redefined.md`（原 ADR-0014 已退役迁 `docs/durable/`） 与
 `finding-metrics-boundary.md` 最终落定段。

@@ -48,7 +48,7 @@
 ## 落定（2026-11-28，zj 拍板 = B）
 
 zj 选 **B**：把 zkc CLI 语法判定为**库/语法编码边界，永久留 Python**，写进
-**ADR-0017**（`docs/zj-adr/0017-cli-grammar-library-boundary-permanent-python.md`），
+**ADR-0017**（`docs/zj-adr/0018-rust-migration-destination-redefined.md`（原 ADR-0017 已退役迁 `docs/durable/`）），
 按 ADR-0014/0016 写法，并与 ADR-0015（工具编码）/ ADR-0016（价值+oracle）**显式区分边界类型**——
 本条 = behavior 已可证（clap diff 13/13），仅 `size` 启发式对声明式语法系统性误判。处置：
 

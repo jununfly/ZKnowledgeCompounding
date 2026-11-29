@@ -8,7 +8,7 @@ ZKC 纯 Rust 实现：`rust-anything app replay` 100% + 每个 port `gate` 通�
 > - **永久留 Python 的边界（已拍板、不得默认翻案）**：Q5 其余 7 个 dataclass/Storage 函数（ADR-0014）、search/ingest/routing Storage-bound 域函数（ADR-0015）、scripts CI/gate 两个弱 helper（ADR-0016）、CLI 语法 `parse_args`/`_make_parser`（ADR-0017）。
 > - **技术代价（明示、未被当初 ADR 定价）**：生产期 Rust↔Python 双运行时永久化——跨进程边界、序列化、版本耦合、两套部署；「原 Python 不再运行」这条原目标对上述链**不会再达成**。当初 ADR 的定性（工具编码 / 价值+oracle 强度 / 库语法 + size 误判）解决的是「能否机械证明等价」，不是「是否值得保留双运行时」，二者不可混读。
 > - **收益兑现 caveat 不变**：代码能力 ≠ 生产接线（真蒸馏 `apply_distill` 未注入、`scheduling.l2_target` 无生产调用者）；收口不自动兑现迁移收益。
-> - **权威链**：收窄由 ADR-0014/0015/0016/0017 承载（持久权威）；本段仅为工作流上下文的时点同步，不另立决策。ticket 11「纯 Rust 化」判据冲突另案处置。
+> - **权威链**：收窄由 **ADR-0018**（`docs/zj-adr/0018-rust-migration-destination-redefined.md`，2026-11-29）承载（持久权威），它整体继承并重新表述了原 ADR-0014/0015/0016/0017 的技术定性——后者已标 EXPIRED、迁入 `docs/durable/`，不再维护、不作现行引用。本段仅为工作流上下文的时点同步，不另立决策。ticket 11「纯 Rust 化」判据冲突另案处置。
 
 ## 范围事实（来自 `rust-anything analyze . --whole-app --json`，2026-11-27）
 - `schema=rust-anything/analyze@1`，`language=python`，`shape=server`

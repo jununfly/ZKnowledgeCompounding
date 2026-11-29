@@ -43,7 +43,7 @@
   glue + PG 查询层，app replay 2/2、fallback 0%）。工作承载 = **ticket 45**（task 4，
   derived-from finding 22）。
 - 其余 7 个（6 × MetricInputs 纯计算 + `build_report`）：**永久留 Python**，定性
-  「工具编码边界永久留置」，ADR：`docs/zj-adr/0014-q5-metrics-boundary-final.md`。
+  「工具编码边界永久留置」，ADR：`docs/zj-adr/0018-rust-migration-destination-redefined.md`（原 ADR-0014 已退役迁 `docs/durable/`）。
 - ticket 15 关闭（决议已做出）。任何后续重提 7 函数迁移须新 ADR，不得默认翻案。
 - 本 finding 的 Q5=C「暂留」定性至此被 ADR-0014 细化：`metrics_report` 由暂留转迁移，
   7 函数由暂留转永久留置。「暂留」读法即日作废。

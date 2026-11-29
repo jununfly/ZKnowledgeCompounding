@@ -1,3 +1,10 @@
+> ## ⛔ EXPIRED · 不再维护（2026-11-29）
+>
+> 本 ADR 已由 zj 决议退役，从 `docs/zj-adr/` 迁入 `docs/durable/`，**不再维护、不得作为现行决策依据**。
+> 其技术定性（边界类型、可证性、失败模式）已被 ADR-0018 整体继承并重新表述；现行权威一律以
+> `docs/zj-adr/0018-*.md` 为准。本文件仅作历史溯源，保留原文不涂改。
+> 对其他编号 ADR 的引用仅为当时的历史指针，**不构成现行引用链**。
+
 # ADR-0015 · Storage-bound adapters 落定：search/ingest/routing 域函数永久留 Python，MCP adapters 降级为编排壳
 
 日期：2026-11-28

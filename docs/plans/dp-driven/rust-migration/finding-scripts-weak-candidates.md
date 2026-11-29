@@ -42,7 +42,7 @@
 ## 落定（2026-11-28，zj 拍板 = B）
 
 zj 选 **B**：两个 helper 及同类 CI/gate 外壳**按收益永久留 Python**，写进
-**ADR-0016**（`docs/zj-adr/0016-scripts-ci-gate-helpers-value-boundary.md`），
+**ADR-0016**（`docs/zj-adr/0018-rust-migration-destination-redefined.md`（原 ADR-0016 已退役迁 `docs/durable/`）），
 核心是把它与 ADR-0015 的**边界类型**分开——ADR-0015 = 工具编码边界（迁不动），
 本条 = 价值 + oracle 强度边界（不值得迁、证据弱）。处置：
 
