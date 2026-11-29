@@ -67,22 +67,22 @@ flowchart TD
   subgraph T3["task3 adapters（CLI/MCP/Web）迁移 (未完成)"]
     direction TB
     f2_T3["f2 未完成 ⟲"]:::overlap
-    tk9_T3["tk9 未完成"]:::open
+    tk9_T3["tk9 已完成"]:::done
     tk46_T3["tk46 已完成"]:::done
-    tk47_T3["tk47 未完成"]:::open
+    tk47_T3["tk47 已完成"]:::done
     tk48_T3["tk48 已完成"]:::done
-    tk50_T3["tk50 未完成"]:::open
-    tk51_T3["tk51 未完成"]:::open
-    tk52_T3["tk52 被阻塞"]:::blocked
-    tk53_T3["tk53 被阻塞"]:::blocked
-    tk54_T3["tk54 未完成"]:::open
+    tk50_T3["tk50 已完成"]:::done
+    tk51_T3["tk51 已完成"]:::done
+    tk52_T3["tk52 已完成"]:::done
+    tk53_T3["tk53 已完成"]:::done
+    tk54_T3["tk54 已完成"]:::done
     class T3 plan_paused
   end
-  subgraph T4["task4 app lift 与纯 Rust 收口 (被阻塞)"]
+  subgraph T4["task4 app lift 与纯 Rust 收口 (未完成)"]
     direction TB
     f2_T4["f2 未完成 ⟲"]:::overlap
     tk10_T4["tk10 已完成"]:::done
-    tk11_T4["tk11 被阻塞"]:::blocked
+    tk11_T4["tk11 未完成"]:::open
     tk12_T4["tk12 被阻塞"]:::blocked
     tk45_T4["tk45 已完成"]:::done
     class T4 plan_paused
