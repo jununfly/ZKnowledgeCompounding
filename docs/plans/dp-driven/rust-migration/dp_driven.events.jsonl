@@ -38,3 +38,8 @@
 {"agent": null, "at": "2026-11-28 22:50:14", "kind": "finding", "payload": {"op": "add", "task_id": 5}, "ref_id": 28, "type": "membership", "value": null}
 {"agent": null, "at": "2026-11-28 23:03:45", "kind": "plan", "payload": {"status": "已完成"}, "ref_id": 5, "type": "plan_terminal", "value": null}
 {"agent": null, "at": "2026-11-29 09:11:38", "kind": "finding", "payload": {"op": "add", "task_id": 3}, "ref_id": 29, "type": "membership", "value": null}
+{"agent": null, "at": "2026-11-29 14:59:02", "kind": "plan", "payload": {"status": "已完成"}, "ref_id": 0, "type": "plan_terminal", "value": null}
+{"agent": null, "at": "2026-11-29 14:59:02", "kind": "plan", "payload": {"status": "已完成"}, "ref_id": 1, "type": "plan_terminal", "value": null}
+{"agent": null, "at": "2026-11-29 14:59:02", "kind": "plan", "payload": {"status": "已完成"}, "ref_id": 2, "type": "plan_terminal", "value": null}
+{"agent": null, "at": "2026-11-29 14:59:02", "kind": "plan", "payload": {"status": "已完成"}, "ref_id": 3, "type": "plan_terminal", "value": null}
+{"agent": null, "at": "2026-11-29 14:59:02", "kind": "plan", "payload": {"status": "已完成"}, "ref_id": 4, "type": "plan_terminal", "value": null}

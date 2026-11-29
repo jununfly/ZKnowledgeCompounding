@@ -9,25 +9,21 @@ flowchart TD
   classDef plan_settlement stroke:#656d76,stroke-dasharray:2 2
 
   %% destination: ZKC 纯 Rust 实现：rust-anything app replay 100% + gate 通过，原 Python 仅作参照
-  subgraph T0["task0 决策门禁与基线固定 (未完成)"]
+  subgraph T0["task0 决策门禁与基线固定 (已完成)"]
     direction TB
     tk0_T0["tk0 已完成"]:::done
     tk1_T0["tk1 已完成"]:::done
     tk2_T0["tk2 已完成"]:::done
     tk3_T0["tk3 已完成"]:::done
     tk5_T0["tk5 已完成"]:::done
-    class T0 plan_paused
   end
-  subgraph T1["task1 首个低风险单元 port 证明 (未完成)"]
+  subgraph T1["task1 首个低风险单元 port 证明 (已完成)"]
     direction TB
-    f2_T1["f2 未完成 ⟲"]:::overlap
     tk4_T1["tk4 已完成"]:::done
     tk6_T1["tk6 已完成"]:::done
-    class T1 plan_paused
   end
-  subgraph T2["task2 核心 domain 与 repository 迁移 (未完成)"]
+  subgraph T2["task2 核心 domain 与 repository 迁移 (已完成)"]
     direction TB
-    f2_T2["f2 未完成 ⟲"]:::overlap
     tk7_T2["tk7 已完成"]:::done
     tk8_T2["tk8 已完成"]:::done
     tk14_T2["tk14 已完成"]:::done
@@ -62,11 +58,9 @@ flowchart TD
     tk43_T2["tk43 已完成"]:::done
     tk44_T2["tk44 已完成"]:::done
     tk49_T2["tk49 已完成"]:::done
-    class T2 plan_paused
   end
-  subgraph T3["task3 adapters（CLI/MCP/Web）迁移 (未完成)"]
+  subgraph T3["task3 adapters（CLI/MCP/Web）迁移 (已完成)"]
     direction TB
-    f2_T3["f2 未完成 ⟲"]:::overlap
     tk9_T3["tk9 已完成"]:::done
     tk46_T3["tk46 已完成"]:::done
     tk47_T3["tk47 已完成"]:::done
@@ -76,16 +70,13 @@ flowchart TD
     tk52_T3["tk52 已完成"]:::done
     tk53_T3["tk53 已完成"]:::done
     tk54_T3["tk54 已完成"]:::done
-    class T3 plan_paused
   end
-  subgraph T4["task4 app lift 与纯 Rust 收口 (未完成)"]
+  subgraph T4["task4 app lift 与纯 Rust 收口 (已完成)"]
     direction TB
-    f2_T4["f2 未完成 ⟲"]:::overlap
     tk10_T4["tk10 已完成"]:::done
     tk11_T4["tk11 已完成"]:::done
     tk12_T4["tk12 已完成"]:::done
     tk45_T4["tk45 已完成"]:::done
-    class T4 plan_paused
   end
   subgraph T5["task5 scripts/ 运维脚本迁移（含动态代码 blocker） (已完成)"]
     direction TB
@@ -95,6 +86,7 @@ flowchart TD
     direction TB
     f0_ORPHAN["f0 已完成"]:::done
     f1_ORPHAN["f1 已完成"]:::done
+    f2_ORPHAN["f2 已完成"]:::done
     f3_ORPHAN["f3 已完成"]:::done
     f4_ORPHAN["f4 已完成"]:::done
     f5_ORPHAN["f5 已完成"]:::done
