@@ -1,0 +1,13 @@
+{"fn":"parse_argv","args":[["daily","--storage","memory"]]}
+{"fn":"parse_argv","args":[["daily"]]}
+{"fn":"parse_argv","args":[["meter"]]}
+{"fn":"parse_argv","args":[["meter","--json"]]}
+{"fn":"parse_argv","args":[["p64","--storage","pg","--json"]]}
+{"fn":"parse_argv","args":[["decide"]]}
+{"fn":"parse_argv","args":[["decide","--id","X","--verdict","changed","--content","c"]]}
+{"fn":"parse_argv","args":[["decide","--id","X","--verdict","stale","--stale-branch","cover","--content","c","--json","--list"]]}
+{"fn":"parse_argv","args":[["archive","--corpus","--dry-run","--json"]]}
+{"fn":"parse_argv","args":[["tombstone","mark","--id","X","--operator","zj","--reason","r"]]}
+{"fn":"parse_argv","args":[["tombstone","restore","--id","Y","--operator","zj"]]}
+{"fn":"parse_argv","args":[["tombstone","sweep","--dry-run"]]}
+{"fn":"parse_argv","args":[["embed","--json"]]}
