@@ -3,6 +3,13 @@
 ## Destination
 ZKC 纯 Rust 实现：`rust-anything app replay` 100% + 每个 port `gate` 通过；原 Python 代码仅作参照，不再运行。
 
+> **〔2026-11-29 时点更新 · zj 拍板「context 已变、及时更新」〕** 上述为 2026-11-27 建图时的原始 Destination，逐字保留作历史基线；**现行 Destination 已被 ADR-0014/0015/0016/0017 实质收窄**，不得再按字面宣称「纯 Rust 实现 / 原 Python 不再运行」：
+> - **现行形态 = Rust 前门 + Python domain 委托**：`app replay` 仍以 100% / fallback 0% 为交付判据（tk-9 收口实测 199/199），但那条链上的 domain 由 Python 真跑、Rust 侧仅回归不自证（Q3 不变式）。
+> - **永久留 Python 的边界（已拍板、不得默认翻案）**：Q5 其余 7 个 dataclass/Storage 函数（ADR-0014）、search/ingest/routing Storage-bound 域函数（ADR-0015）、scripts CI/gate 两个弱 helper（ADR-0016）、CLI 语法 `parse_args`/`_make_parser`（ADR-0017）。
+> - **技术代价（明示、未被当初 ADR 定价）**：生产期 Rust↔Python 双运行时永久化——跨进程边界、序列化、版本耦合、两套部署；「原 Python 不再运行」这条原目标对上述链**不会再达成**。当初 ADR 的定性（工具编码 / 价值+oracle 强度 / 库语法 + size 误判）解决的是「能否机械证明等价」，不是「是否值得保留双运行时」，二者不可混读。
+> - **收益兑现 caveat 不变**：代码能力 ≠ 生产接线（真蒸馏 `apply_distill` 未注入、`scheduling.l2_target` 无生产调用者）；收口不自动兑现迁移收益。
+> - **权威链**：收窄由 ADR-0014/0015/0016/0017 承载（持久权威）；本段仅为工作流上下文的时点同步，不另立决策。ticket 11「纯 Rust 化」判据冲突另案处置。
+
 ## 范围事实（来自 `rust-anything analyze . --whole-app --json`，2026-11-27）
 - `schema=rust-anything/analyze@1`，`language=python`，`shape=server`
 - `source_files=129`，`test_files=78`，`loc=16700`，`units=20`（ready 12 / caution 6 / blocked 2）

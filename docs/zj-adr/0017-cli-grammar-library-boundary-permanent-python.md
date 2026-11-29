@@ -53,3 +53,15 @@ tk-54「clap 版 port」是 finding:26 指出的可门化真路。本机实测�
 - 边界不变式：本 ADR 不改变「录制期 Python 原实现为唯一 oracle」；重提 CLI 语法迁移须
   (a) rust-anything 提供 size 豁免/阈值配置，或 (b) 新 ADR 显式放宽本类单元的 definition-of-done
   ——二者皆须留证据，不得默认翻案（同 0014/0015/0016 防翻案条款）。
+
+## 时点更新（2026-11-29，ticket 9 收口后）
+
+> 本节只同步事实进度，**不涂改上方决策正文、不翻案**。
+
+- 上方「下游影响：tk-53 亦趋向 Python 壳 / 前门另议；是否随 adapters 整体收口由后续票
+  处置」为 2026-11-28 的时点陈述，现已落定：ticket 9（adapters）于 2026-11-29 收口，
+  tk-47/50/51/52/53/54 全部终态。tk-53 的 zkc CLI 薄壳**未建**（按编排壳口径，
+  47/54/53 的薄壳不重复立票）——这不是「还欠一个 dispatch 前门」，而是边界定性后
+  该前门按永久 Python 壳处置，收口口径见 `ticket9-closure-evidence.md`（过程态、非权威）。
+- 本 ADR 决策本体（CLI 语法永久留 Python、size 启发式误判、clap 实证勿 enable）不变。
+- 残留指向 ticket 11：「纯 Rust 化」判据与本 ADR 冲突，hold 已改写为待 zj 重定义。

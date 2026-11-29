@@ -50,3 +50,19 @@ task-2 纯函数切片范围内，属「工具编码边界」，与 Q5/ADR-0014 
   后续重提须新 ADR，不得默认翻案（同 ADR-0014 处置 3）。
 - 姊妹边界一致：tk-47（argparse→clap）= finding:26；tk-50/51（Storage-bound）= 本 ADR。
   二者同为「工具编码边界」，分别挂 task 3 各自 ticket 的 `external_hold`。
+
+## 时点更新（2026-11-29，ticket 9 收口后）
+
+> 本节只同步 ticket 9 收口后的事实进度，**不涂改上方决策正文、不翻案**。
+
+- 上方「frontier 真正可推进项收敛为 clap 版 port（见 finding:26，待 zj 立票）与 MCP stdio
+  前门（tk-52，依赖 rust-anything 工具链）」为 2026-11-28 的时点陈述，现已过时：
+  - **clap 版 port**：已由 ADR-0017（zj 选 B）定性为库/语法边界、永久留 Python，
+    不再是「待立票的可推进项」；`rust/cli-clap-rs` 仅留实证、勿 enable。
+  - **tk-52 MCP stdio 前门**：已建成（`rust/app/src/mcp_stdio.rs`，4 个提交，byte parity），
+    ticket 9（adapters）于 2026-11-29 收口，含本 ADR 涉及的 tk-50/51/52。
+- 本 ADR 的**决策本体（Storage-bound 域函数永久留 Python + 编排壳口径）不变**；
+  变化的是「哪些票还挂着」——6 个子票已全部终态，收口口径见
+  `docs/plans/dp-driven/rust-migration/ticket9-closure-evidence.md`（过程态、非权威 proof）。
+- 残留指向 ticket 11：其「纯 Rust 化」判据与本 ADR 及 ADR-0017 冲突，
+  hold 已改写为「目标判据冲突待 zj 重定义」，收口判据须 zj 拍板。
