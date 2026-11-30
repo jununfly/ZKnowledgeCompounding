@@ -53,6 +53,7 @@ Data Storage 子系统负责什么状态、以什么结构持久化、对上层�
 - [implemented] **迁移失败**：`migrate.py` 单事务执行 + sha256 校验；历史迁移文件被改动会触发闸门拒绝，而不是静默漂移。
 - [implemented] **无 DB 环境**：`memory.py` 提供同接口的纯内存 fake，供单测在无 PostgreSQL 时跑通；行为以接口等价为目标，不保证 PG 全部语义（如 HNSW、行锁）。
 - [implemented] **嵌入列防注入**：`set_embedding_column` / `search_by_embedding` 对列名做白名单校验，非法列名直接拒绝。
+- [implemented] **`decay_score` 跨语言精度**：`node.decay_score` 是 PG `real`（float32）。SQL 侧直接 `decay_score::float8` 会把 `0.9` 展开为 `0.8999999761581421`，使 `>= 0.9` 这类边界判断与 psycopg 读 `real` 返回 Python float `0.9` 的原实现不一致（曾导致 `decay_controllability` 1.0→0.0、`compounding_factor` 0.75→0.5）。Rust metrics snapshot 查询统一用 `COALESCE(decay_score, 0)::numeric::float8`（`rust/app/src/units/metrics_report.rs:55`），经 `numeric` 保留显示精度；11/11 CLI 黑盒 replay 回归通过。此坑由迁移 case 扩展发现，原过程态证据已随 closeout 删除。
 - [inference] 若 `embedding_4096` 回填中断（进程被杀），`embed` 算子设计上幂等可重入，但「中断点的原子性」依赖两阶段写的具体提交边界，代码里有实现意图、`docs/evidence/` 无中断回放证据。
 
 ## Source map

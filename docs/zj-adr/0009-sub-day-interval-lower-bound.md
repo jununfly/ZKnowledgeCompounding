@@ -61,21 +61,14 @@ L3 复审反馈 AIMD），L3 钳制区间写作 `[1d,180d]`。真实运行暴露
    应退出回路而非无限 no-op。human 节点（`interval_source='human'`）在 floor 判定前已
    提前返回，不受影响。`test_sub_day_lower_bound_flags_floor_hit` 与
    `test_1d_feedback_converges_then_floor_hit_archives` 锁住这一行为。
-   原「触底没消失，只是下移」表述作废（见下方修订记录）。
 2. **L2 与 L3 方向对冲**：L3 缩短 `I` 使需求 `Σ1/(0.6×Iᵢ)` 放大，L2 预算归一化会
    反向拉长 `I`；两者在 calibrating / 观测不足时可能互相抵消并污染 `budget_per_day`
    估计。`test_l2_l3_directions_oppose_within_sub_day_band` 锁住方向。
-3. **0.25d 是 SIMULATION 占位，不是 CALIBRATED**：真实阈值须走 ≥14d 埋点 + ≥3 饱和日
-   校准门禁（`tuning.CALIB_MIN_DAYS` / `CALIB_MIN_SATURATED_DAYS`）与真实可辨识的
-   四分量价值排序外生锚。禁止把本次改值写成校准完成，也不得写回 REGISTRY 的
-   CALIBRATED 口径。
-   > **〔2026-11-11 时点更新，zj 显式覆盖〕** 上方「SIMULATION 占位、不是 CALIBRATED」
-   > 为 2026-11-06 落地时陈述，逐字保留；**2026-11-11 zj 拍板显式覆盖自动门禁**，
-   > `tuning.py` 中 `MIN_INTERVAL_DAYS=0.25` 的 `source` 已从 `SIMULATION` 改为
-   > `CALIBRATED`（`CALIB_OVERRIDE_AT`，非经 `calibrate()` 门禁，当时 days_with_obs=8/14）。
-   > 数值仍为 0.25、本 ADR 的下界语义与 floor_hit→archive 机制均不变；变化的是来源标签。
-   > `CALIB_OVERRIDE_AT` 是永久 caveat：真实四分量价值排序结构性不可辨识，权重不可辨识，
-   > 改值须 zj 给外生锚。不得据本注记把该参数写成「经校准门禁验证」。
+3. **0.25d 的 `source=CALIBRATED` 是 zj 显式覆盖，非经校准门禁**：`tuning.py` 的
+   `MIN_INTERVAL_DAYS=0.25` 带 `CALIB_OVERRIDE_AT`（zj 2026-11-11 拍板，非经
+   `calibrate()` 门禁，当时 days_with_obs=8/14），不得写成「经校准门禁验证」。
+   `CALIB_OVERRIDE_AT` 是永久 caveat：真实四分量价值排序结构性不可辨识、权重不可辨识，
+   改值须 zj 给外生锚；本 ADR 的下界语义与 floor_hit→archive 机制不受来源标签影响。
 4. **生产数据已按 zj 裁决变更（2026-11-06 续）**：原「全程只读」仅限本 ADR 初次落地；
    后续 zj 裁决归档 3 条残留 1d 导入语料（活跃 40→37，仅写 `archived_at`，
    `attention_observation` 的 labeled_sum=6 / completed_sum=6 不变），并将 11-04/11-05

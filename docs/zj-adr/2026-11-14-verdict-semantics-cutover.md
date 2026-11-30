@@ -8,7 +8,7 @@ model-elements: [entity.verdict]
 
 > 配套：ADR-0011（决策定案）、ADR-0012（规格 + §9 设计评审不变量 DI-1..DI-9）。
 > 本文件只记录**口径切换点事实**，不承载新决策、不作校准证据（过程态结论须提炼至 ADR/PRD/架构/risks/evidence，见护栏#9）。
-> **DI-5 superseded（2026-11-16）**：本文 §4「本步未做物理删除」与 §7「无物理删除（DI-5）」是 11-14 切换点当时的真实状态陈述，逐字保留；该约束已于 2026-11-16 被 zj 显式推翻，见 `docs/zj-adr/0013-node-tombstone-soft-delete.md`（裁决生效、代码未实现）。
+> **DI-5 superseded（2026-11-16）**：本文 §4「本步未做物理删除」与 §7「无物理删除（DI-5）」已被 zj 2026-11-16 显式推翻，见 `docs/zj-adr/0013-node-tombstone-soft-delete.md`（语义已落码）。
 
 ## 1. 映射切换
 
@@ -66,5 +66,4 @@ model-elements: [entity.verdict]
 
 ## 7. 未决 / 后续
 
-- Step 5 代码审查与证据复核、Step 6/7 文档与注释切片（含 `tuning.py:120-121` 注释方向偏差独立 doc-only 切片）尚未启动，需 Human 单独授权。
-- `stale` 分支选择 / 内容载荷由 zj 逐条给，清除只映射 `archive`，无物理删除（DI-5）。
+- `stale` 分支选择 / 内容载荷由 zj 逐条给，清除只映射 `archive`；物理删除语义见 ADR-0013（DI-5 已推翻）。

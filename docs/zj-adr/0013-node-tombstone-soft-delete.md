@@ -12,12 +12,11 @@ Status: accepted（2026-11-16，zj 于 16:10–16:24 逐条裁决 Q1–Q9；同�
 
 本 ADR 是**语义决策定案**记录，沉淀自 zj 2026-11-16 对「物理删除」真实需求的 9 轮 grilling（Q1–Q9）。它只定「要什么语义、推翻哪条旧约束」，**不定技术方案、不代表代码已改**。
 
-- **实现状态 = 未设计、未实现、未授权落码**：墓碑标记 `is_delete`、全功能不可见谓词、TTL 月扫真删、引用检查、恢复入口、独立审计事件——均**尚未进入源码**。技术方案属本轮过程态 roadmap 的阶段二（in_progress），实施属阶段三（pending，待方案批准）；过程态路径不在此具名（ADR-0008 护栏，见 §验证证据）。任何「系统已支持物理删除」的表述均属误读。
-  - **〔2026-11-16 阶段三末时点更新〕**：上句为方案批准前的历史状态陈述，保留原文；S1–S7 已落码（详见 §实施跟进）——代码能力已就绪，但**尚未对任何具体节点执行 mark/purge**（删除意图仍须 zj 逐条给）。两者不矛盾：上句记「决策当时未实现」，本注记记「阶段三末已实现能力、未施加意图」。
-- **本 ADR 是决策定案，不是规格链、不是 TDD 证据**：无红绿输出、无 `make test` 增量、无真值回读对照。规格与测试须在阶段二/三另立。
-- **权威依据**：所有裁决来自 zj 本人逐条拍板，逐字记录已沉淀至 `docs/evidence/physical-delete-decisions-2026-11-16.md`（原 roadmap carrier `1-1` 下 Q1–Q9 decisions 的过程态副本已随文档治理移除），原始工作日志 `.workbuddy/memory/2026-11-16.md`（16:10 / 16:24 段）。**逐字归档是历史记录、非权威 proof**（ADR-0008 / 护栏 #9）；本 ADR 才是持久权威。
+- **实现状态 = S1–S7 已落码**（详见 §实施跟进）：墓碑标记、全功能不可见谓词、TTL 月扫真删、引用检查、恢复入口、独立审计事件均已进入源码；但对具体节点执行 `mark`/`purge` 仍须 zj 逐条人环授权，系统不自动施加。
+- **本 ADR 是语义决策定案**：红绿输出与门禁读数见 §验证证据与 §实施跟进。
+- **权威依据**：所有裁决来自 zj 本人逐条拍板，逐字记录已沉淀至 `docs/evidence/physical-delete-decisions-2026-11-16.md`，原始工作日志 `.workbuddy/memory/2026-11-16.md`（16:10 / 16:24 段）。**逐字归档是历史记录、非权威 proof**（ADR-0008 / 护栏 #9）；本 ADR 才是持久权威。
 - **不冒充 CALIBRATED、不污染 1-26 口径**：本 ADR 不改 `tuning.py` 任何阈值常量，不写回 `REGISTRY`。SURFACE=0.6 / ROT=0.9 / PRESSURE_DEFER=0.8 仍是 SIMULATION。
-- **与历史 ADR 的关系**：DI-5「无物理删除」（ADR-0012 §9 DI-5，及 ADR-0011 定案语境、cutover §4/§7、risks.md R15 的对应陈述）在 2026-11-14 是当时的硬约束，**其历史原文一字不改**；本 ADR 记录 zj 2026-11-16 的显式推翻，旧文档仅追加 superseded 指针。
+- **与历史 ADR 的关系**：DI-5「无物理删除」（ADR-0012 §9 DI-5，及 ADR-0011 定案语境、cutover §4/§7、risks.md R15 的对应陈述）已被 zj 2026-11-16 显式推翻，以本 ADR 为准；生效范围见 §Consequences 第 2 条。
 
 ## 背景与触发
 
@@ -103,7 +102,7 @@ zj 原话（Q5 内）：「软删除已经可以保证 动机 1（污染）+ 2�
 
 ## Consequences · 必须同时记住的边界
 
-1. **本 ADR 只定语义，代码未改**：`is_delete` / TTL / 引用检查 / 审计事件均未在源码实现，阶段二方案未出、阶段三未授权。任何「已支持物理删除」表述属误读。
+1. **语义已落码，施加仍人环**：`is_delete` / TTL / 引用检查 / 审计事件已在源码实现（S1–S7）；但具体节点的 `mark`/`purge` 须 zj 逐条授权，系统不自动施加。
 2. **DI-5 推翻的生效范围**：仅推翻「不得引入节点物理删除」这一条约束；ADR-0012 其余不变量（DI-1 外生锚 A 归零、DI-2 终局动作分发、DI-3 Human-only 门禁、DI-4 reason 互异、DI-6 阈值正交、DI-7 历史不回填、DI-8 签名兼容、DI-9 不触发 distill）**继续有效**，不受本次推翻影响。
 3. **软删除的可见性契约**：`is_delete=1` 必须对所有功能不可见——这是 zj 原话的硬要求，落地时需逐路径核对（search / browse / discover / due / schedulable / corpus / MCP 对外接口），漏一处即语义不成立。
 4. **悬空引用是真实风险**：`evidence_refs` 无 FK、P1 静态检查查不出悬空；删除路径必须自己做引用检查，否则静默破坏知识链。
@@ -112,20 +111,17 @@ zj 原话（Q5 内）：「软删除已经可以保证 动机 1（污染）+ 2�
 
 ## 验证证据
 
-- **决策溯源（历史记录，非权威 proof）**：本轮 Q1–Q9 共 9 条 zj 原话的逐字副本已沉淀至 `docs/evidence/physical-delete-decisions-2026-11-16.md`（原 roadmap carrier 三阶段过程态副本已随文档治理移除）；工作日志 2026-11-16 日（14:55 建图 / 15:03 Q1 / 15:48 Q2-Q3 / 16:10 Q5-Q9 / 16:24 收口）。二者仅作溯源，不作 proof。
+- **决策溯源（历史记录，非权威 proof）**：本轮 Q1–Q9 共 9 条 zj 原话的逐字副本已沉淀至 `docs/evidence/physical-delete-decisions-2026-11-16.md`；工作日志 2026-11-16 日（14:55 建图 / 15:03 Q1 / 15:48 Q2-Q3 / 16:10 Q5-Q9 / 16:24 收口）。二者仅作溯源，不作 proof。
 - **代码现状（可核对）**：`pg.py:298` 到期判定、`pg.py:1255-1278` discover 无归档过滤、`pg.py:252-273` search_by_embedding 有归档过滤、migrations/0001 的 `evidence_refs uuid[]` 无 FK、`check_invariant.py:27,115` 的 P1 口径——均为本仓库当前事实。
-- **TDD 证据 = N/A**：实现未启动，无红绿输出、无门禁增量。本 ADR 不声称任何运行时验证。
-- **门禁**：本轮为 doc-only 变更，未触碰源码/阈值/迁移；`make mcp-gate` / `make invariant` / authority check 的复跑留待阶段三落码后。
+- **TDD 证据与门禁读数**：见 §实施跟进。
 
 ## 实施跟进
 
-> 2026-11-16 阶段三 S1–S7 已落码；本节只追加实施状态与证据指针，**不涂改上文决策正文**。过程态路径按 ADR-0008 不具名。
+> 2026-11-16 阶段三 S1–S7 已落码，17:20 两条目标节点经 zj 授权落墓碑（详见 §运行时施加）。
 
-### 实施状态（2026-11-16，S1–S7 全部完成）
+### 实施状态（S1–S7 全部完成）
 
-语义已落地为代码，但**尚未由 zj 对两条目标节点执行 `mark`（墓碑）**——代码能力就绪 ≠ 已对具体节点施加删除意图（verdict/mark 仍须 zj 本人逐条给）。
-
-> **〔2026-11-16 17:20 时点更新〕** 上句为 S1–S7 实施末的时点陈述，按历史原文保留。17:20 经 zj 显式授权逐条执行 `mark`，两条占位节点已落墓碑；详见本节末「运行时施加」。
+语义已落地为代码，两条目标节点已由 zj 逐条授权执行 `mark`——代码能力与施加意图均已就位；后续对任何节点的 `mark`/`purge` 仍须 zj 本人逐条给。
 
 | 切片 | 能力 | 落点 |
 |---|---|---|
@@ -136,22 +132,20 @@ zj 原话（Q5 内）：「软删除已经可以保证 动机 1（污染）+ 2�
 | S5 | 真删 + 审计 | `zkc/purge.py`：闸门 + TTL 检查后真删；PG FK CASCADE 清关联；purge 审计 node_id 无 FK、不记 content；attention 观测不回退 |
 | S6 | 月扫幂等 | `zkc/sweep.py`：月度门闩 + TTL 7d + dry-run；`zkc tombstone sweep` + `zkc daily` 末尾非侵入挂载；不注册系统级调度 |
 
-### 勘误注记（ADR 历史原文不涂改，仅追加）
+### 勘误注记
 
-- **Q6 段的 `claim_evidence.citing_node_id` 是笔误**：仓库中**没有 `claim_evidence` 表**，`claim_evidence_idx` 只是 `meta_claim.evidence_refs` 上的 GIN 索引名。真实引用方表是 **`public.citation.citing_node_id`**（`migrations/0001_baseline_d1_d9.up.sql:159-163`）。S4 闸门按真实表名 `citation` 实现。上文 Q6 / 汇总矩阵 / Consequences 的 `claim_evidence` 字样保留为历史原文，以本注记为准。
+- **Q6 段的 `claim_evidence.citing_node_id` 是笔误**：仓库中**没有 `claim_evidence` 表**，`claim_evidence_idx` 只是 `meta_claim.evidence_refs` 上的 GIN 索引名。真实引用方表是 **`public.citation.citing_node_id`**（`migrations/0001_baseline_d1_d9.up.sql:159-163`）。S4 闸门按真实表名 `citation` 实现，以本注记为准。
 - **字段语义等价翻译**：zj 原话 `is_delete=1` 落地为单字段 `deleted_at`（NULL=未墓碑，非 NULL=墓碑时刻兼 TTL 起算点），单字段保证墓碑态与起算点原子一致——此翻译已经 zj 在阶段二批准清单确认。
 
 ### 验证证据（TDD 红→绿）
 
 - 新增测试：`test_tombstone_repo.py`（双后端契约）、`test_tombstone_visibility.py`（双后端 18 路径）、`test_tombstone_human.py`（人环 6 项）、`test_purge_gate.py`（闸门 6 项）、`test_purge_execution.py`（含 PG 真库 CASCADE）、`test_tombstone_sweep.py`（幂等 5 项）。
 - 全量门禁：`make test` 667 tests OK（阶段三末）；`check_invariant.py` 0 violations（P1/P2/P3/P4）；`make mcp-gate` 6 OK；authority check 0 leak。
-- 未触碰 `tuning.py` 阈值 / REGISTRY；未触发 distill；未写 meta_claim；未对任何具体节点执行 mark/purge。
+- 未触碰 `tuning.py` 阈值 / REGISTRY；未触发 distill；未写 meta_claim。
 
-### 运行时施加（2026-11-16 17:20，时点更新）
-
-上文「尚未由 zj 对两条目标节点执行 `mark`」与「未对任何具体节点执行 mark/purge」均为 **S1–S7 阶段末的时点陈述**，按历史原文保留、不涂改。17:20 之后状态如下（**截至 2026-11-16 17:37 的只读快照**）：
+### 运行时施加（2026-11-16 17:20 授权，17:37 只读快照）
 
 - **已施加**：zj 显式授权「逐条执行」后，`zkc tombstone mark --operator zj --json` 分别作用于 `a5de32cd-a53b-4b8b-88e0-6aa0dccfd76e`（BestPractices）与 `3f324c13-105d-4798-a054-e9ce28641ae5`（ClaudeAPIDocs），各一次 applied=true；审计链按 `tombstone → restore → tombstone` 追加（时区校正所致），不涂改历史。未填 reason（不伪造外生锚）。
 - **时区校正**：S3 遗留的 `datetime.now()` naive 默认值使首标时刻未来化 8h；独立 TDD 切片已改为 `datetime.now(timezone.utc)`（3 条新测试），两条墓碑经 restore→re-mark 把 `deleted_at` 校正为真实 UTC。
 - **当前态**：两条仍处墓碑态、未 purge。只读 `zkc tombstone sweep --dry-run --json` 读数（17:37）：`scanned=2 / eligible=0 / purged=0 / blocked=0 / ttl_days=7`。满 7d 后由月扫自动真删；若引用闸门命中则拒删并写 `task_queue` 的 `tombstone_purge_blocked`，需 zj 人工裁决。
-- **边界不变**：`mark` 仍是 zj 逐条人环授权、非系统自动；本注记不改语义、不改阈值、不写 REGISTRY，`corpus-derived ≠ CALIBRATED` 口径不动。TDD 证据段（667 tests OK）记的是 S1–S7 阶段末，17:20 后的修复证据见上述 evidence 文件与工作日志（过程态，非 proof）。
+- **边界不变**：`mark` 仍是 zj 逐条人环授权、非系统自动；不改语义、不改阈值、不写 REGISTRY，`corpus-derived ≠ CALIBRATED` 口径不动。

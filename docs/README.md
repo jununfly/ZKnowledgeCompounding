@@ -46,6 +46,7 @@
 - [ADR-0011 verdict 语义 v2](zj-adr/0011-verdict-semantics-v2.md)
 - [ADR-0012 verdict 语义 v2 规格](zj-adr/0012-verdict-semantics-v2-spec.md)
 - [ADR-0013 节点墓碑软删](zj-adr/0013-node-tombstone-soft-delete.md)
+- [ADR-0018 Rust 迁移 Destination 重定义](zj-adr/0018-rust-migration-destination-redefined.md) — 现行权威：Rust 前门 + Python domain 委托；含四类边界的现行分类与处置
 - [verdict 语义切换点](zj-adr/2026-11-14-verdict-semantics-cutover.md)
 
 ## Ontology model（L4 · 单一模型）
@@ -68,4 +69,4 @@
 
 ## Process material
 
-本仓无在册过程态目录。`docs/plans/` 已于 2026-11-17 文档治理中解耦移除：其逐字决策沉淀至 `docs/evidence/*-decisions-*.md`，语义结论此前已沉淀至 ADR-0011/0012/0013 与 risks R15/R16。门禁 `scripts/zkc_authority_check.py` 按内容签名识别过程态，**不硬编码任何目录名**。
+本仓无在册过程态目录。`docs/plans/` 于 2026-11-17 文档治理中解耦，残留的 `dp-driven/rust-migration/` DP 载体在 2026-11-29 closeout 后物理删除：逐字决策沉淀至 `docs/evidence/*-decisions-*.md`，语义结论沉淀至 ADR-0011/0012/0013、ADR-0018 与 risks R15/R16。门禁 `scripts/zkc_authority_check.py` 按内容签名识别过程态，**不硬编码任何目录名**。

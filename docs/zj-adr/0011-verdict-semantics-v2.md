@@ -12,10 +12,9 @@ Status: accepted（2026-11-14，zj 于 15:46 逐项裁决 ①–④、16:08 语�
 
 本 ADR 是**语义决策定案**记录，沉淀自 `zkc decide` 人工复审标注的四档语义裁决。它只定「语义是什么」，**不定代码已改**。
 
-- **实现状态 = 未做、未授权**：本仓库当前代码仍实现的是 v1 旧语义（`src/zkc/web/review.py:40-44` 的 `OUTCOME_VERDICT` 把 `changed`/`stale` 同映射为 `too_late`）。将本定案落到代码属于 Plan `2026-11-14-zkc-verdict-semantics-plan.md` 的 Step 2–5（TDD 执行链），**尚未启动、需 Human 单独授权**。
-- **本 ADR 是 Step 1（语义裁决）产物的长期归档**，同时是 roadmap 节点 `1-1` 的 `completed` 证据源。Step 6 的完整交付（含规格/契约回归测试/风险册联动）依赖 Step 5 审查通过，本文件只覆盖其中「决策定案」这一项。
+- **实现状态 = 已落码**（2026-11-14 Step 4，zj 授权）：`src/zkc/web/review.py` 改为终局动作分支，细节见 §实现跟进；本 ADR 承载语义决策定案，规格见 ADR-0012，口径切换见 `2026-11-14-verdict-semantics-cutover.md`。
 - **不冒充 CALIBRATED、不污染 1-26 口径**：本 ADR 不改任何阈值常量（`tuning.py` 的 `AIMD_UP`/`AIMD_DOWN`/`MIN_INTERVAL_DAYS`/`METRIC_W_*`），不写回 `tuning.REGISTRY`。1-26 校准的是 metric weights，与 verdict 反馈路径正交。
-- **权威边界（ADR-0008 / 护栏 #9）**：决策溯源的逐字记录已沉淀至 `docs/evidence/verdict-semantics-decisions-2026-11-14.md`（原过程态 Plan / roadmap carrier 已随文档治理移除），仅作**历史溯源**，非权威 proof；本 ADR 的权威依据是所有裁决均来自 zj 本人逐项拍板（逐字副本见上述 evidence，原始工作日志 `.workbuddy/memory/2026-11-14.md`），代码引用指向**当前可核对文件**。
+- **权威边界（ADR-0008 / 护栏 #9）**：决策溯源的逐字记录已沉淀至 `docs/evidence/verdict-semantics-decisions-2026-11-14.md`，仅作**历史溯源**，非权威 proof；本 ADR 的权威依据是所有裁决均来自 zj 本人逐项拍板（逐字副本见上述 evidence，原始工作日志 `.workbuddy/memory/2026-11-14.md`），代码引用指向**当前可核对文件**。
 
 ## 背景与发现
 
@@ -97,7 +96,7 @@ S0 中 `stale` 的 enrich / refresh 覆盖分支与清除分支**并列纳入本
 
 ## Consequences · 必须同时记住的边界
 
-1. **本 ADR 只定决策，代码未改**：当前 `OUTCOME_VERDICT` 仍是 `{"still_valid":"on_time","changed":"too_late","stale":"too_late"}`，`zkc decide` 仍无内容载荷参数。任何「代码已按 v2 实现」的表述均属误读。落码属 Plan Step 2–5，未授权。
+1. **语义已落码**：本 ADR 定语义决策，v2 代码事实见 §实现跟进；当前 `OUTCOME_VERDICT` 映射与 `zkc decide` 内容载荷参数以代码为准。
 2. **外生锚 A 行为变更待实现**：「AIMD 自适应环路人工输入归零」在落码前不成立；当前 `decide_review` 仍调 `adapt_interval`。实现时须用测试锁死「verdict 不再触发乘因子、只复位时钟 + 埋点」，并与 ADR-0009 的 `floor_hit`→`archive` 机制区分（后者是 interval 触底后的自动归档，与人工 `stale` 清除是两回事）。
 3. **与 ADR-0007 / ADR-0009 的关系不变项**：ADR-0007 fork1「人工 `decide` 不可自动化」继续成立（内容载荷仍须 zj 逐条给）；ADR-0009 的 `MIN_INTERVAL_DAYS=0.25` 下界与 `floor_hit`→archive 机制不变，但人工 verdict 不再作为 AIMD 乘因子的输入（post-implementation）。
 4. **已知取舍（裁决①）**：不新增 `too_early` 档，人工复审通道单向收缩；若未来出现「节奏比真实腐化快、应拉长」的真实外生锚，再单独立项，不静默回填本 ADR。
@@ -106,18 +105,17 @@ S0 中 `stale` 的 enrich / refresh 覆盖分支与清除分支**并列纳入本
 
 ## 验证证据
 
-- **决策溯源（历史记录，非权威 proof）**：①–④ / S0 / S1 / S2 的逐字记录已沉淀至 `docs/evidence/verdict-semantics-decisions-2026-11-14.md`（原 Plan §Human checkpoints 与 roadmap carrier `1-1` decisions 的过程态副本已随文档治理移除）；原始拍板在工作日志 `.workbuddy/memory/2026-11-14.md`（15:46 / 16:08 / 16:25 / 16:33 段）。
+- **决策溯源（历史记录，非权威 proof）**：①–④ / S0 / S1 / S2 的逐字记录已沉淀至 `docs/evidence/verdict-semantics-decisions-2026-11-14.md`；原始拍板在工作日志 `.workbuddy/memory/2026-11-14.md`（15:46 / 16:08 / 16:25 / 16:33 段）。
 - **代码现状（可核对）**：`web/review.py:40-44`、`cli.py:47`、`scheduling.py:220-221`、`tuning.py:120-121`、`expiry.py` 动作枚举、`repository/protocols.py` NodeRepository 接口，均为本仓库当前事实。
-- **TDD 证据 = N/A**：实现（Step 2–5）未启动，无红绿输出、`make test` 增量、`zkc decide --list --json` 真值回读对照。本 ADR 不声称任何运行时验证。
-- **roadmap 联动**：节点 `1-1`（Step 1 语义裁决）依 zj 2026-11-14 19:31 选项 A（「保持 in_progress，等 Step 6 把语义矩阵 v2 提炼到 ADR 后再谈 completed」），在本 ADR 落盘后转为 `completed`；下游 `1-2`–`1-7` 仍 `pending`，受 `blocks` 边阻塞，未授权执行。
+- **TDD 证据**：见 §实现跟进与 `2026-11-14-verdict-semantics-cutover.md`。
 
 ## 实现跟进（2026-11-14 Step 4 落码后）
 
-> 本 ADR 决策已于 2026-11-14 Step 4（TDD 落码，zj 20:49 授权）实现。上方「实现状态 = 未做、未授权」「本 ADR 只定决策，代码未改」「下游 1-2–1-7 仍 pending」均为**定案时刻（19:57）状态描述，现已过时**，以 `2026-11-14-verdict-semantics-cutover.md` 为准。
+> 本 ADR 决策已于 2026-11-14 Step 4（TDD 落码，zj 20:49 授权）实现；口径切换点见 `2026-11-14-verdict-semantics-cutover.md`。
 
 - **代码已实现**：`src/zkc/web/review.py` 重写为终局动作分支 + `REVIEW_REASON` 常量（替代 `OUTCOME_VERDICT`）；`src/zkc/cli.py` 新增 `--content`/`--stale-branch`（choices=cover/purge），`ValueError`→`exit 2`；新增 `tests/test_verdict_v2.py`（12 项）+ 改写 `tests/test_web_review.py`（22 项）。
 - **门禁与健康度**（见 cutover §6）：全量 **626 tests OK**（基线 613，+13）、authority 0 leaks、mcp-gate 6 OK、invariant 0 violations。
 - **不变量已落实**：外生锚 A 人工输入归零（DI-1，A3）、覆盖不退出·清除退出（DI-4，B2/D2）、四类 reason 互异（DI-2，F1）均被测试守住。
 - **口径未污染**：阈值常量（`AIMD_UP`/`AIMD_DOWN`/`MIN_INTERVAL_DAYS`/`METRIC_W_*`）未动、不写回 `REGISTRY`，与 1-26 CALIBRATED 正交（DI-6）。
 - **真值回读一致性核对（2026-11-14，结论留存，2026-11-21 归档收口）**：`zkc decide --list --json` 于 2026-11-14 回读一次，与 ADR-0011/0012/R15 五条判据逐条核对全部通过——C1 标注率闸门 intact（`rate=1.0` ≥ 阈值 `0.7`，gate=open）、C2 decay-only 恒 no-op 未受影响（闸门仍由 labeled 埋点驱动）、C3 无 due 项是「stale 清除退出调度回路」的 DI-4 预期行为而非口径失灵、C4 改动面未波及闸门/预算阈值、C5 未污染 1-26 CALIBRATED。未发现 verdict v2 落地导致标注率闸门、预算机制或 CALIBRATED 口径漂移。该回读属**单时刻快照、非持续 proof**（时点读数 `items=[]`、`due_count=0`、`budget.estimate=3.0` 仅作取证），原快照文件 `verdict-v2-consistency-2026-11-14.md` + `verdict-v2-truth-readback-2026-11-14.json` 已于 2026-11-21 退役删除，本条为其一致性结论的长期 home；持续回归依赖 `make mcp-gate` + `make invariant` + `scripts/zkc_authority_check.py`（见 cutover §6）。
-- **本文档定位不变**：仍是 Step 1 语义裁决的长期归档；上方决策正文（①–④ / S0 / S1 / S2 / 外生锚 A 结论 / 语义矩阵 v2）一字未改，仅补充实现跟进，不涂改原决策。
+- **本文档定位**：verdict 语义 v2 的长期决策归档（①–④ / S0 / S1 / S2 / 外生锚 A 结论 / 语义矩阵 v2）。
