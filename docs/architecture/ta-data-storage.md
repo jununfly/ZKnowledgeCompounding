@@ -76,7 +76,7 @@ Data Storage 子系统负责什么状态、以什么结构持久化、对上层�
 **留用非 Rust 的判据（benefit-gated）**：仅当翻 Rust 的代价显著高于收益、且**不构成生产双运行时成本**时保留 Python。据此：
 
 - [implemented] `memory.py` 无 DB 单测 fake（tk6，2026-12-01，Human 拍板 (a)）：`MemoryStorage` 保留为 **Python 单测替身**，不提供 Rust 侧 fake——Rust 可证性口径是「契约 harness + 真 PG 录制 case」，fake 对 Rust 测试无职责；接口等价漂移风险限定在 Python 单测替身内部，不跨运行时。
-- [inference] **不在本页 Rust-first 范围**：search/ingest/routing 的 **domain 逻辑**（非 SQL 访问）因 LLM/embedding 非确定性缝须先有「可固化录制缝」方案才可迁 Rust——属 Data Flow / provider 层，不阻塞本页 SQL 访问层的 Rust 化。
+- [inference] **不在本页 Rust-first 范围**：search/ingest/routing 的 **domain 逻辑**（非 SQL 访问）因 LLM/embedding 非确定性缝须先有「可固化录制缝」方案才可迁 Rust——该方案已由 [ADR-0021](../zj-adr/0021-domain-recording-seam-design.md) 确立（canned provider + provider 出参化，切片 sA1–sA3 待实施）——属 Data Flow / provider 层，不阻塞本页 SQL 访问层的 Rust 化。
 
 > ℹ️ **权威依据（已由 ADR-0019 确立）**：本「目标架构」把 Rust 定为**写面默认 owner**，超出 ADR-0018（2026-11-29 已接受）「Rust 前门 + Python domain 委托，双运行为既定成本」的现行终态。该 Destination 重定义已由 [ADR-0019](../zj-adr/0019-data-storage-rust-write-owner.md)（accepted，2026-12-01）确立——**仅就确定性 SQL 访问写面**局部收窄 0018；ADR-0018 其余口径不变。确定性 SQL 写面已按 §四 DoD 逐片收口（tk0–tk4，app-replay 216/216 / fallback 0%）；读路径收敛已同日收口（rA1–rA5，app-replay 225/225 / fallback 0%）。
 
@@ -106,7 +106,7 @@ Data Storage 子系统负责什么状态、以什么结构持久化、对上层�
 
 ## Related authority
 
-- [Data Flow](ta-data-flow.md) — 本子系统状态的写入时机与读取链路；其 `[planned]` Application Service 层与本节 Rust owner 化是两条独立演进线。
+- [Data Flow](ta-data-flow.md) — 本子系统状态的写入时机与读取链路；其 `[planned]` 最小 UoW seam（2026-12-01 G 项评估后由「Application Service 层」收窄）与本节 Rust owner 化是两条独立演进线。
 - [ADR-0018 Rust 迁移 Destination 重定义](../zj-adr/0018-rust-migration-destination-redefined.md)（accepted）— 现行终态为「Rust 前门 + Python domain 委托」。
 - [ADR-0019 Data Storage 写面默认 owner 转 Rust](../zj-adr/0019-data-storage-rust-write-owner.md)（accepted）— 本「目标架构」节的 Destination 依据；局部取代 0018 中确定性 SQL 写面归属，逐片 cutover 受其 §四 DoD 门约束。
 - [架构本体·数据模型（原 §5）](../evidence/architecture-v1.2-source-2026-11-19.md) / [架构本体·调度与预算（原 §6.5 interval 三层）](../evidence/architecture-v1.2-source-2026-11-19.md) — 设计论证与阈值校准来源；本页只记实现态，不复制论证。

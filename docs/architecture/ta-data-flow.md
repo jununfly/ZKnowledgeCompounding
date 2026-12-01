@@ -13,7 +13,7 @@ authority-id: architecture.flow.data-flow
 - [implemented] 覆盖两条摄入入口（MCP `zkc_capture`、Web `capture_note`）共用的摄入→分流→落库→衰减→到期决策→复利变换→检索主链路；CLI 无 `capture` 子命令，只提供 `daily/decide/meter/p64/archive/tombstone/embed` 控制面。
 - [implemented] 覆盖旁路：interval 三层调度（L1/L2/L3）、复审终局分支（verdict v2）、墓碑软删→TTL 真删、embedding 双列补齐、语料批量归档、更高维 context 提议、claim 忠实度闸门。
 - [inference] 本页 `[implemented]` 表示代码能力存在；「是否进入生产调用链」在各条显式注明。代码有实现但生产未接线的分支（真蒸馏、忠实度自动闸门、L2 oversubscribe）不得读作运行时保证。
-- [planned] 目标架构：在 adapters（MCP / Web / CLI）与领域核心之间插入 **Application Service**，对外暴露统一读写接口、对内收敛调用与事务边界。当前 adapters 直连 Repository 或复用 `web.review` 属已登记偏差，待该层落地后收口；`[planned]` 不表示已实现。
+- [planned] 目标架构（**2026-12-01 G 项评估后收窄**）：原「Application Service 大层」中「统一对外读写接口」的动机已被既有事实吸收——唯一写入闸 `ingest_with_routing` + MCP handlers + CLI direct-mode 纯函数（ADR-0007）共同承担了 adapters 收敛，adapters 不再需要中间门面。**保留的唯一欠账是事务边界（最小 UoW seam）**：`pg.py` 32 处方法级 `commit()`，多步域流程（`ingest_with_routing` 落库+入队、`apply_distill` scores→claims、interval 三连写）非原子。收口形态：`Storage.transaction()` 挂起方法级提交的上下文管理器，主链逐条收拢为单事务；该欠账独立于 Rust 迁移，可单独实施。原列「`cli.py` 复用 `web.review`」偏差已由 b14d1aa 解耦（`zkc.review`）关闭；「三入口各自 `get_storage()`」重定性为注入点常态而非偏差。`[planned]` 不表示已实现。
 - [out of scope] 各状态位的物理结构归 Data Storage 页；阈值取值理由归[架构本体·调度与预算（原 §6.5）](../evidence/architecture-v1.2-source-2026-11-19.md) 与 ADR；一次性取证读数归 `docs/evidence/`（不作 proof）。本页只讲「状态如何随时间迁移、谁触发谁」。
 
 ## Boundaries
@@ -24,7 +24,7 @@ authority-id: architecture.flow.data-flow
 - [implemented] LLM 调用全部走原生 Ollama API（`/api/chat` + `format:json`；`/api/embed`），不经 `/v1`、`response_format`、Instructor/LangGraph。
 - [inference] 旁路 A（interval）与终局分支（verdict v2）共享 `node.review_interval` 字段但语义不同：前者是调度参数，后者在 changed/stale-cover 时会把该字段**重置回 L1 基线**。这是两套机制的耦合点，也是易错点。
 - [inference] 墓碑/恢复/真删是**显式人环动作**：`operator` 必填即 zj 本人授权；自动月扫只处理已满 TTL 的既有墓碑，绝不代理 mark/restore。
-- [planned] **统一应用服务层（未实现）**：目标是把 `capture` / `query` / `decide` / `tombstone mark|restore` / `sweep` / `embed` / `archive --corpus` / `daily` / `meter` / `p64` 等外部入口收敛到 `ZkcApplicationService`；该层内部拥有 UoW/事务边界、OCC/锁、幂等键、审计写入与统一错误模型，adapters 只做协议与表现层转换。当前 `get_storage()` 只统一存储获取，不承担此职责；`cli.py:41-45` 复用 `web.review`、三入口各自 `get_storage()` 是待收敛偏差，不静默接受为既定架构。
+- [planned] **最小 UoW seam（未实现，原「统一应用服务层」评估后收窄，见 Scope）**：外部入口（`capture` / `query` / `decide` / `tombstone mark|restore` / `sweep` / `embed` / `archive --corpus` / `daily` / `meter` / `p64`）的对外契约统一已由「唯一写入闸 + handlers + CLI 纯函数」达成，不再另立 `ZkcApplicationService` 门面。剩余目标：`Storage.transaction()` UoW——内部拥有事务边界与原子回滚（OCC/锁、幂等键、审计写入随主链逐步收拢），替换 `pg.py` 的方法级 32 处 `commit()` 使多步域流程原子。当前 `get_storage()` 统一存储获取、不承担 UoW；原登记的 `cli.py` 复用 `web.review` 偏差已由 b14d1aa 解耦关闭（现 `from zkc.review import …`，无 fastapi 依赖），三入口 `get_storage()` 为注入点常态。
 
 ## Trigger
 
