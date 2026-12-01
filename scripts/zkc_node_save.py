@@ -91,7 +91,7 @@ def main() -> int:
                     choices=["save", "decay", "interval", "reviewed", "archive",
                              "embedding", "assembly", "audit", "purge",
                              "history", "bytrack", "schedulable",
-                             "ctx-members", "ctx-for-node", "misc-reads"])
+                             "ctx-members", "ctx-for-node", "misc-reads", "attn-reads"])
     ap.add_argument("--node-id", dest="node_id", required=True)
     ap.add_argument("--title", default=None)
     ap.add_argument("--content", default=None)
@@ -376,6 +376,46 @@ def main() -> int:
             "neighbors": [
                 {"id": str(r["id"]), "title": r["title"], "sim": r["sim"]}
                 for r in near  # ORDER BY distance 即返回序
+            ],
+        }
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.mode == "attn-reads":
+        # rA5 补测面（ADR-0018 原读路径清单的 attention/score 项）：写造 + 读回。
+        # day 固定 2026-06-01（对 current_date-30 恒旧 ⇒ list_recent 恒空，录制可重放）。
+        from datetime import date
+        from zkc.repository.models import AttentionObservation, LLMCallScore
+        d = date(2026, 6, 1)
+        store.attention.record_observation(AttentionObservation(
+            day=d, pushed=3, completed=2, queue_remaining=1, labeled_completed=2))
+        obs = store.attention.get(d)
+        recent = store.attention.list_recent(30)
+        u2 = UUID("00000000-0000-0000-0000-000000000002")
+        store.attention.record_proposal(d, "higher_dim", node_id)
+        store.attention.record_proposal(d, "higher_dim_dismissed", u2)
+        props = store.attention.count_proposals(d)
+        dismissed = sorted(str(s) for s in store.attention.dismissed_seed_ids(d))
+        store.scores.record(LLMCallScore(
+            operation="distill", node_id=node_id, model="qwen3:4b",
+            latency_ms=100.5, parse_ok=True, attempts=1, n_claims=2, n_citations=1))
+        scores = store.scores.list_recent(50)
+        out = {
+            "mode": "attn-reads",
+            "get": None if obs is None else {
+                "day": obs.day.isoformat(), "pushed": obs.pushed,
+                "completed": obs.completed, "queue_remaining": obs.queue_remaining,
+                "labeled_completed": obs.labeled_completed,
+            },
+            "recent_count": len(recent),
+            "proposals": props,
+            "dismissed": dismissed,
+            "scores": [
+                {"operation": s.operation, "model": s.model,
+                 "latency_ms": s.latency_ms, "parse_ok": s.parse_ok,
+                 "attempts": s.attempts, "n_claims": s.n_claims,
+                 "n_citations": s.n_citations}
+                for s in scores
             ],
         }
         print(json.dumps(out, ensure_ascii=False, indent=2))

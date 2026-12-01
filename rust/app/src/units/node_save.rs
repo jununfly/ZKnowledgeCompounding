@@ -127,7 +127,7 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process
     if !matches!(
         name,
         "save" | "decay" | "interval" | "reviewed" | "archive" | "embedding"
-            | "history" | "bytrack" | "schedulable" | "misc-reads"
+            | "history" | "bytrack" | "schedulable" | "misc-reads" | "attn-reads"
     ) {
         return Some(crate::units::fail(format!("unknown node-save fn: {name}")));
     }
@@ -146,6 +146,7 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process
         "bytrack" => crate::db::block_on(run_bytrack(dsn, &params)),
         "schedulable" => crate::db::block_on(run_schedulable(dsn, &params)),
         "misc-reads" => crate::db::block_on(run_misc_reads(dsn, &params)),
+        "attn-reads" => crate::db::block_on(run_attn_reads(dsn, &params)),
         _ => unreachable!("dispatch matched above"),
     };
     match res {
@@ -817,6 +818,141 @@ async fn run_misc_reads(dsn: &str, p: &Value) -> Result<Value, NsErr> {
         "audit_count": audit_count,
         "has_purge": has_purge,
         "neighbors": neighbors,
+    }))
+}
+
+/// rA5 · attention/score read slice (pg.py:918-1006 / 1009-1066), composed write+read
+/// like the harness `--mode attn-reads`. day fixed 2026-06-01 (always older than
+/// current_date-30 ⇒ list_recent is deterministically empty for replay). latency_ms is
+/// `real` ⇒ ::text→f64 round-trip; ids created by default are never projected.
+async fn run_attn_reads(dsn: &str, p: &Value) -> Result<Value, NsErr> {
+    let node_id = p.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let u2 = "00000000-0000-0000-0000-000000000002";
+    let day = "2026-06-01";
+    let pool = crate::db::acquire(dsn).await?;
+
+    sqlx::query(
+        "INSERT INTO public.attention_observation \
+             (day, pushed, completed, queue_remaining, labeled_completed) \
+         VALUES ($1::date, $2, $3, $4, $5) \
+         ON CONFLICT (day) DO UPDATE SET \
+             pushed = EXCLUDED.pushed, completed = EXCLUDED.completed, \
+             queue_remaining = EXCLUDED.queue_remaining, \
+             labeled_completed = EXCLUDED.labeled_completed",
+    )
+    .bind(day)
+    .bind(3i64)
+    .bind(2i64)
+    .bind(1i64)
+    .bind(2i64)
+    .execute(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("obs: {e}")))?;
+
+    let obs = sqlx::query(
+        "SELECT day::text AS day, pushed, completed, queue_remaining, labeled_completed \
+         FROM public.attention_observation WHERE day = $1::date",
+    )
+    .bind(day)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("obs-get: {e}")))?;
+    let get = obs.map(|r| {
+        json!({
+            "day": r.get::<String, _>("day"),
+            "pushed": r.get::<i32, _>("pushed") as i64,
+            "completed": r.get::<i32, _>("completed") as i64,
+            "queue_remaining": r.get::<i32, _>("queue_remaining") as i64,
+            "labeled_completed": r.get::<i32, _>("labeled_completed") as i64,
+        })
+    });
+
+    let recent_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.attention_observation \
+         WHERE day >= current_date - $1::int",
+    )
+    .bind(30i32)
+    .fetch_one(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("recent: {e}")))?;
+
+    for (kind, seed) in [("higher_dim", &node_id), ("higher_dim_dismissed", &u2.to_string())] {
+        sqlx::query(
+            "INSERT INTO public.proposal_log (day, kind, seed_id) VALUES ($1::date, $2, $3::uuid)",
+        )
+        .bind(day)
+        .bind(kind)
+        .bind(seed)
+        .execute(&pool)
+        .await
+        .map_err(|e| NsErr::Plain(format!("proposal: {e}")))?;
+    }
+    let proposals: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.proposal_log WHERE day = $1::date AND kind = 'higher_dim'",
+    )
+    .bind(day)
+    .fetch_one(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("props: {e}")))?;
+    let mut dismissed: Vec<String> = sqlx::query_scalar(
+        "SELECT seed_id::text FROM public.proposal_log \
+         WHERE day = $1::date AND kind = 'higher_dim_dismissed' AND seed_id IS NOT NULL",
+    )
+    .bind(day)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("dismissed: {e}")))?;
+    dismissed.sort();
+
+    sqlx::query(
+        "INSERT INTO public.llm_call_score \
+             (operation, node_id, model, latency_ms, parse_ok, attempts, \
+              n_claims, n_citations, error, human_verdict) \
+         VALUES ($1, $2::uuid, $3, $4::real, $5, $6, $7, $8, NULL, NULL)",
+    )
+    .bind("distill")
+    .bind(&node_id)
+    .bind("qwen3:4b")
+    .bind(100.5f64)
+    .bind(true)
+    .bind(1i32)
+    .bind(2i32)
+    .bind(1i32)
+    .execute(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("score: {e}")))?;
+    let score_rows = sqlx::query(
+        "SELECT operation, model, latency_ms::text AS latency_ms, parse_ok, attempts, \
+                n_claims, n_citations \
+         FROM public.llm_call_score ORDER BY created_at DESC LIMIT $1",
+    )
+    .bind(50i64)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("scores: {e}")))?;
+    let scores: Vec<Value> = score_rows
+        .iter()
+        .map(|r| {
+            json!({
+                "operation": r.get::<String, _>("operation"),
+                "model": r.get::<Option<String>, _>("model"),
+                "latency_ms": r.get::<Option<String>, _>("latency_ms")
+                    .and_then(|t| t.parse::<f64>().ok()),
+                "parse_ok": r.get::<bool, _>("parse_ok"),
+                "attempts": r.get::<Option<i32>, _>("attempts").map(i64::from),
+                "n_claims": r.get::<Option<i32>, _>("n_claims").map(i64::from),
+                "n_citations": r.get::<Option<i32>, _>("n_citations").map(i64::from),
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "mode": "attn-reads",
+        "get": get,
+        "recent_count": recent_count,
+        "proposals": proposals,
+        "dismissed": dismissed,
+        "scores": scores,
     }))
 }
 

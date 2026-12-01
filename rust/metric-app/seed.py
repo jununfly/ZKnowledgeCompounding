@@ -120,7 +120,10 @@ VARIANTS = {
 TABLES = [
     "citation", "context_member", "context", "interval_adjustment",
     "review_queue", "task_queue", "node_deletion_audit", "node_history",
-    "modeling_artifact", "meta_claim", "edge", "proposal_log", "transform", "node",
+    "modeling_artifact", "meta_claim", "edge", "proposal_log", "transform",
+    # rA5: append-only telemetry tables were missing here, so rows accumulated across
+    # runs and broke attn-reads determinism (scores length drift).
+    "llm_call_score", "attention_observation", "node",
 ]
 
 

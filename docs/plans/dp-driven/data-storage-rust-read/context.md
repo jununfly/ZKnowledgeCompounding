@@ -24,3 +24,10 @@ history/list_by_track → load_schedulable → contexts 读 → misc 小读面�
 - harness + Rust 增 mode misc-reads（复合契约）：tombstone（版本链事务）→ list_tombstones_before；count_nodes_created_since；citation_counts（键排序）；node_citation_count；append+list 审计；last_purge_at→has_purge bool；discover_higher_dim（列白名单、ORDER BY distance LIMIT k、sim ::text→f64 往返）。
 - 注意：错误面（column blob）在 harness 序列里发生于 tombstone/audit 之后（pg.py discover 入口校验），Rust 侧白名单前置——两侧 effects 相同因 dump.sh 不含 deleted_at/audit 行；录制口径下等价，生产调用序由调用方决定。
 - 验证：app replay 222→224/224、fallback 0%；make test 671 OK。
+
+## rA5 完成（2026-12-01）· 文档回填 + attention/score 读面（补测票）
+- 回填：ta-data-storage 读路径条目 [planned]→[implemented]（rA1–rA5，225/225）、Scope :16/:17 生产接线定性（代码/证据层已达成，生产 Rust 数据路径未接线，kill switch 保留）、ADR-0019 §五收口句更新。
+- 补测发现原 [planned] 清单含 attention/score 读面而 rA1–rA4 未覆盖 ⇒ 新增 rA5 票实现 attn-reads（obs get/list_recent/proposals/dismissed + llm_call_score.list_recent）。
+- 决定论修复：seed.py TRUNCATE 名单补 llm_call_score/attention_observation（原缺失致跨 run 残留、scores 长度漂移）。
+- int4 解码坑：attention/score 计数列是 INT4，须 i32 解码。
+- 验证：app replay 224→225/225、fallback 0%；make test 671 OK。载体 6/6 票、is_complete true。

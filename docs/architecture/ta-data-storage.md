@@ -13,8 +13,8 @@ Data Storage 子系统负责什么状态、以什么结构持久化、对上层�
 ## Scope
 
 - [implemented] 覆盖 PostgreSQL + pgvector 的物理存储、双时态版本链、双轨字段、decay/interval/embedding 字段的落点，以及从 `0001` 到 `0011` 的迁移契约。schema 事实与访问语言无关，两种实现读写同一组表。
-- [implemented] 覆盖当前**两套访问实现**：Python `repository` seam（`get_storage()` / `Storage` ABC / `pg.py` raw SQL / `memory.py` fake，生产 owner）与 Rust sqlx A-path（`rust/app/src/units/search_sql.rs`、`metrics_report.rs`、`search_embedding.rs`，对同一 PG 载体的镜像读写，parity 由 `app replay` 录制 oracle 保证）。
-- [planned] 目标：Rust 为 Data Storage 访问层的**默认实现**，Python `pg.py` 退为 oracle/未迁部分；详见「目标架构」。
+- [implemented] 覆盖当前**两套访问实现**：Python `repository` seam（`get_storage()` / `Storage` ABC / `pg.py` raw SQL / `memory.py` fake，现网运行实现 + 录制期 oracle）与 Rust sqlx A-path（`rust/app/src/units/search_sql.rs`、`metrics_report.rs`、`search_embedding.rs`、`node_save.rs`、`orchestrate.rs`，对同一 PG 载体的镜像读写，parity 由 `app replay` 录制 oracle 保证；确定性 SQL 读写面已 225/225 全量收口）。
+- [planned] 目标：Rust 为 Data Storage 访问层的**生产默认实现**——代码/证据层已达成（读写面全量 A-path 收口，Python 转 oracle），生产接线（Rust 进程实际承载数据路径）尚未发生，kill switch 与回退按 ADR-0019 §四 保留中；详见「目标架构」。
 - [out of scope] 写入这些数据值的**业务时机与调用顺序**归 Data Flow 页；阈值常量取值理由归 §6.5 与 ADR；verdict 终局语义归 ADR-0011/0012；LLM/embedding 的**计算**（非确定性缝）属 provider 层，不在本页。本页只讲「状态长什么样、怎么存、怎么读」。
 
 ## Boundaries
@@ -51,7 +51,7 @@ Data Storage 子系统负责什么状态、以什么结构持久化、对上层�
 - [implemented] **门面（Python）**：`Storage` ABC 聚合九个仓库属性（`nodes/claims/artifacts/edges/contexts/review_queue/attention/scores/tasks`），并提供 `record_transform` / `load_schedulable` / `load_metric_inputs` / `assemble_context` / `revert_assembly` / `discover_higher_dim` / `purge_node` / `append_deletion_audit` 等编排方法。
 - [implemented] **读接口（Python）**：`NodeRepository.search`（结构化：track/q/decay/order）、`search_by_embedding`（向量列可配）、`history`（双时态版本链）、`list_due_for_review`（`decay_score >= SURFACE_THRESHOLD AND (last_reviewed_at+review_interval) <= as_of AND archived_at IS NULL AND deleted_at IS NULL`）。
 - [implemented] **写接口（Python，未迁部分现网实现 + 录制期 oracle）**：`save`、`update_decay`、`set_embedding_column`、`set_interval`、`set_baseline_interval`、`audit_interval`、`mark_reviewed`、`archive`、`tombstone/restore/hard_delete`、`record_transform`。自 ADR-0019 逐片 cutover（tk0–tk4，2026-12-01）后，上述写面的 Rust 镜像均已收口（见下），Python 侧按 §四 DoD 保留为 oracle 与回退路径。
-- [implemented] **Rust sqlx A-path（对同一载体的镜像访问）**：入口 `search_sql.rs::run(name, args, dsn)`，`name ∈ {structured, embedding, query, list, due, resolve}`（`resolve` 写路径：injection guard → UUID membership → `UPDATE review_queue SET resolved=true`，其余按 handlers.py recorded-literal）；`node_save.rs`（`save`/`decay`/`interval`/`reviewed`/`archive`/`embedding`，tk1–tk3 版本链 + OCC + 轻量派生）；`orchestrate.rs`（`assembly`/`audit`/`purge`，tk4 编排写）。`metrics_report.rs::load_pg_inputs` 复刻 `pg.py::load_metric_inputs` 的 5 条查询。`search_embedding.rs` 复刻 `search_by_embedding` 的 KNN。**DSN 未设 → `None` → 回落 Python 原实现**；kill switch `RUST_ANYTHING_UNIT_<unit>=original` 强制走 Python。
+- [implemented] **Rust sqlx A-path（对同一载体的镜像访问）**：入口 `search_sql.rs::run(name, args, dsn)`，`name ∈ {structured, embedding, query, list, due, resolve}`（`resolve` 写路径：injection guard → UUID membership → `UPDATE review_queue SET resolved=true`，其余按 handlers.py recorded-literal）；`node_save.rs`（写面 `save`/`decay`/`interval`/`reviewed`/`archive`/`embedding`，tk1–tk3；读面 `history`/`bytrack`/`schedulable`/`misc-reads`/`attn-reads`，rA1–rA5）；`orchestrate.rs`（写面 `assembly`/`audit`/`purge`，tk4；读面 `ctx-members`/`ctx-for-node`，rA3）。`metrics_report.rs::load_pg_inputs` 复刻 `pg.py::load_metric_inputs` 的 5 条查询。`search_embedding.rs` 复刻 `search_by_embedding` 的 KNN。**DSN 未设 → `None` → 回落 Python 原实现**；kill switch `RUST_ANYTHING_UNIT_<unit>=original` 强制走 Python。
 - [implemented] **检索列选择**：`RETRIEVAL_COLUMN="embedding_4096"`（Web/检索侧默认列）；`search.search(column=)` 可配，编码器失败时降级为仅结构化结果。Web 层处置（ADR-0018 §五 Q2=C + 2026-12-01 E 项评估）：不迁 Rust、维持 Python 现网——`b14d1aa` 后 Web 为纯 FastAPI transport 壳（业务在 `zkc.review`/`zkc.routing`，与 CLI/MCP 同源），`/review` HITL UI 是复审闭环唯一人机界面；`/review/api/observe/auto` 与 CLI `zkc daily` 双入口等价。
 
 ## Failure behavior
@@ -69,7 +69,7 @@ Data Storage 子系统负责什么状态、以什么结构持久化、对上层�
 > 定位：把 Data Storage **访问层**的默认实现从 Python 翻正为 Rust——除「留用收益足够高」的部件外，读写访问一律以 Rust sqlx 为目标 owner，Python `pg.py` 退为未迁部分的现网实现与 oracle。schema（表结构/迁移/双时态语义）不变，改的是 owner 语言，不是数据模型。逐片 cutover 由 dp-driven 载体跟踪（2026-12-01 全部收口，逐字纪要见 `docs/evidence/data-storage-rust-decisions-2026-12-01.md`）。
 
 - [implemented] **写路径收敛到 Rust（tk0–tk4，2026-12-01）**：共享连接基座（tk0 `db.rs`）→ `save`+`_locked_snapshot` 版本链多语句事务（tk1 `node_save.rs`）→ 严格 OCC `decay`/`interval`（tk2，含 psycopg 同事务可见性与 `::text` 精度对齐）→ 轻量派生 `reviewed`/`archive`（幂等守卫）/`embedding`（列白名单，tk3）→ 编排写 `assembly`/`audit`/`purge`（tk4 `orchestrate.rs`，FK CASCADE 级联语义锁定）。不变式等价：「轻量派生更新不写历史 / 事实变更走完整版本链」由 stdout `history_len` 投影 + effects 联合锁定。`app replay` 199→**216/216、fallback 0%**。
-- [planned] **读路径收敛到 Rust**：以 `search_sql.rs` / `metrics_report.rs` 已证的 sqlx A-path 模式为样板，扩到全部读接口（`history` 双时态版本链、`load_schedulable`、`assemble_context` 的读侧、attention/score 读），逐点 `app replay` 对照收口，收口后 Python 读实现转 oracle。
+- [implemented] **读路径收敛到 Rust（rA1–rA5，2026-12-01）**：`search_sql.rs`/`metrics_report.rs` 既有读 A-path 之外，`history` 双时态版本链读、`list_by_track`、`load_schedulable` 复合读（rA1/rA2）、`contexts.list_members`/`list_for_node`（rA3，compose-assemble 契约）、`count_nodes_created_since`/`list_tombstones_before`/`citation_counts`/`node_citation_count`/`last_purge_at`/`discover_higher_dim`（rA4 复合契约）、attention/score 读面 `get`/`list_recent`/`count_proposals`/`dismissed_seed_ids`/`llm_call_score.list_recent`（rA5，含 seed 决定论修复：`llm_call_score`/`attention_observation` 补进 TRUNCATE 名单）已逐点 `app replay` 收口（dp-driven 载体 data-storage-rust-read，replay 216→**225/225、fallback 0%**）；Python 读实现就此转 oracle。对齐口径：无 ORDER BY 的读两侧统一排序投影、real 精度 `::text` 往返、`EXTRACT` numeric→`::float8`、int4 列按 i32 解码。
 - [implemented] **迁移执行器评估（tk5，2026-12-01）**：`migrate.py` 的 sha256 闸门 + 单事务 runner **维持 Python owner**——触发 ADR-0019 §五「留用非 Rust 收益足够高」例外：离线工具非热路径（Rust 化双运行时收益为零）、R19 自研决策有 test_r19_guard 守卫、且它是「唯一允许 docker exec psql」的 [implemented] 边界路径（sqlx 直连会打破该不变量并失去 `--single-transaction` 语义）。此判定可被后续新 ADR 翻案。
 - [implemented] **连接模型（tk0，2026-12-01）**：共享 `PgPool`（`db.rs`，对应 `connection.py` 的角色）已落地，见 Failure behavior 节。
 
@@ -78,7 +78,7 @@ Data Storage 子系统负责什么状态、以什么结构持久化、对上层�
 - [implemented] `memory.py` 无 DB 单测 fake（tk6，2026-12-01，Human 拍板 (a)）：`MemoryStorage` 保留为 **Python 单测替身**，不提供 Rust 侧 fake——Rust 可证性口径是「契约 harness + 真 PG 录制 case」，fake 对 Rust 测试无职责；接口等价漂移风险限定在 Python 单测替身内部，不跨运行时。
 - [inference] **不在本页 Rust-first 范围**：search/ingest/routing 的 **domain 逻辑**（非 SQL 访问）因 LLM/embedding 非确定性缝须先有「可固化录制缝」方案才可迁 Rust——属 Data Flow / provider 层，不阻塞本页 SQL 访问层的 Rust 化。
 
-> ℹ️ **权威依据（已由 ADR-0019 确立）**：本「目标架构」把 Rust 定为**写面默认 owner**，超出 ADR-0018（2026-11-29 已接受）「Rust 前门 + Python domain 委托，双运行为既定成本」的现行终态。该 Destination 重定义已由 [ADR-0019](../zj-adr/0019-data-storage-rust-write-owner.md)（accepted，2026-12-01）确立——**仅就确定性 SQL 访问写面**局部收窄 0018；ADR-0018 其余口径不变。确定性 SQL 写面已按 §四 DoD 逐片收口（tk0–tk4，app-replay 216/216 / fallback 0%）；读路径收敛仍为 `[planned]` gated roadmap。
+> ℹ️ **权威依据（已由 ADR-0019 确立）**：本「目标架构」把 Rust 定为**写面默认 owner**，超出 ADR-0018（2026-11-29 已接受）「Rust 前门 + Python domain 委托，双运行为既定成本」的现行终态。该 Destination 重定义已由 [ADR-0019](../zj-adr/0019-data-storage-rust-write-owner.md)（accepted，2026-12-01）确立——**仅就确定性 SQL 访问写面**局部收窄 0018；ADR-0018 其余口径不变。确定性 SQL 写面已按 §四 DoD 逐片收口（tk0–tk4，app-replay 216/216 / fallback 0%）；读路径收敛已同日收口（rA1–rA5，app-replay 225/225 / fallback 0%）。
 
 ## Source map
 

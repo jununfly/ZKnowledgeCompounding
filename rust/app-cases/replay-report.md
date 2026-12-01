@@ -2,8 +2,8 @@
 
 Build: `rust/app/target/debug/metrics-snapshot`
 
-Passed: 219/219
+Passed: 225/225
 
-Fallback rate: 0.0% (0/219 cases answered by the original)
+Fallback rate: 0.0% (0/225 cases answered by the original)
 
 Every case matches.

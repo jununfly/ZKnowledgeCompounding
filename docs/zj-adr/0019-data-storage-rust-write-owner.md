@@ -62,7 +62,7 @@ ADR-0018 §一 把迁移边界分四类。Data Storage 写面落在 **「Q5 data
 
 ## 五、诚实边界（本 ADR 不冒充的事）
 
-- 本 ADR **定 Destination，不代表代码已迁——但逐片实施已于 2026-12-01 收口**：node 版本链（tk1）、OCC 冲突（tk2）、轻量派生（tk3）、编排写（tk4）均按 §四 DoD 落地（`app replay` 216/216、fallback 0%）；连接模型随 tk0 共享 `PgPool` 收口；迁移执行器经 tk5 判定维持 Python（见下）；`memory.py` fake 经 tk6 判定为方案 (a)。仍 gated 的是**读路径收敛**（`history`/`load_schedulable` 等读接口）与 domain 逻辑（ADR-0018 边界不变）。逐字纪要见 `docs/evidence/data-storage-rust-decisions-2026-12-01.md`。
+- 本 ADR **定 Destination，不代表代码已迁——但逐片实施已于 2026-12-01 收口**：node 版本链（tk1）、OCC 冲突（tk2）、轻量派生（tk3）、编排写（tk4）均按 §四 DoD 落地（`app replay` 216/216、fallback 0%）；连接模型随 tk0 共享 `PgPool` 收口；迁移执行器经 tk5 判定维持 Python（见下）；`memory.py` fake 经 tk6 判定为方案 (a)。**读路径收敛亦已于同日收口（载体 data-storage-rust-read，rA1–rA5：history/bytrack/load_schedulable/contexts 读/misc 读面/attention+score 读面，`app replay` 216→225/225、fallback 0%，含 seed TRUNCATE 决定论修复）**；仍留 Python 的仅 domain 逻辑（ADR-0018 边界不变）。逐字纪要见 `docs/evidence/data-storage-rust-decisions-2026-12-01.md`。
 - ADR-0018 的 domain 边界不变：`search`/`ingest`/`routing` 的**非 SQL domain 逻辑**因 LLM/embedding 非确定性缝仍留 Python，须先有可固化录制缝；本 ADR 不以其「可证性」类推 domain。
 - `memory.py` 无 DB fake：~~开放项，须 Human 定夺~~ → **判定关闭（tk6，2026-12-01，Human 拍板 (a)）**：`MemoryStorage` 保留为 **Python 单测替身**（`get_storage("memory")`，供 `test_repository`/`test_version_seq`/`test_p64_progress`/`test_faithfulness_ui` 等无 DB 单测注入使用），不提供 Rust 侧等价 fake。理由：Rust 侧的可证性口径是「契约 harness + 真 PG 录制 case」（app-cases 已 216 个），fake 对 Rust 测试无职责；「接口等价」漂移风险被限定在 Python 单测替身内部，不跨运行时。
 - 迁移执行器、`size` 启发式等 benefit-gated 部件，「默认列 Rust」但落地与否按收益判定，不默认翻案。

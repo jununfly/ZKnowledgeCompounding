@@ -1,0 +1,26 @@
+{
+  "mode": "attn-reads",
+  "get": {
+    "day": "2026-06-01",
+    "pushed": 3,
+    "completed": 2,
+    "queue_remaining": 1,
+    "labeled_completed": 2
+  },
+  "recent_count": 0,
+  "proposals": 1,
+  "dismissed": [
+    "00000000-0000-0000-0000-000000000002"
+  ],
+  "scores": [
+    {
+      "operation": "distill",
+      "model": "qwen3:4b",
+      "latency_ms": 100.5,
+      "parse_ok": true,
+      "attempts": 1,
+      "n_claims": 2,
+      "n_citations": 1
+    }
+  ]
+}
