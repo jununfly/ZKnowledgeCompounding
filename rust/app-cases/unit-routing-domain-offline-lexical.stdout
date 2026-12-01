@@ -1,0 +1,10 @@
+{
+  "track": "dynamic",
+  "confidence": 0.8,
+  "llm_track": null,
+  "llm_conf": 0.0,
+  "lexical_track": "dynamic",
+  "lexical_conf": 0.8,
+  "source": "lexical-only",
+  "aborted": "llm-unavailable-lexical-fallback"
+}

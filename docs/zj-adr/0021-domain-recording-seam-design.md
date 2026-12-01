@@ -38,6 +38,7 @@ status: accepted
 - **sA1 search 双路 merge**（结构化读面 rA 系列 + embedding 召回 `search_embedding` 均已在先）：输入 = canned q 向量 + DB 态；契约 = hits 序/`structured_count`/`embedding_count`/`degraded`/`degrade_reason`；须覆盖 encoder 抛错降级路径与 column/维度配对错降级。
   **✅ 已收口（2026-12-01）**：harness `zkc_search.py --mode merge`（canned encoder 注入生产 `search.search`，零生产源码改动）+ Rust `unit-search-domain::merge`（复用 `search_sql::run_query` 结构化面 + 全列 KNN + 双序去重 + degrade 字面）；3 case（both/degraded/no-encoder）+ kill switch 回退字节等价；`app replay` 225→**228/228、fallback 0%**、`make test` 671 OK。column/维度配对错路径未单列 case（维度不符会走 psycopg 操作错误而非 EncoderError，降级语义不覆盖——留 sA2 或后续 fuzz 补面）。
 - **sA2 routing merge**：`unit-routing`（TF-IDF 信号 B）已收口；本片只补「信号 A decision dict × 信号 B × gate 阈值」的 merge 三分支（track 落定/vague 弃权/unrouted），decision dict 为入参。
+  **✅ 已收口（2026-12-01）**：harness `zkc_routing.py --mode merge`（`CannedClient`+`CannedLexical` 注入生产 `routing.route_text`，provider 出参化，零生产源码改动）+ Rust `unit-routing-domain::merge`（纯函数，复刻 `route_text:302-380` 全分支树——health 自动降级/离线词法兜底/在线弃权-LLM/dual-agree 提交/弃权-不一致/单信号 llm-only；confidence 仅 select/min 无算术重组）；独立 front-door `unit-routing-domain`（不扩 `unit-routing`，避免 kill switch 误路由 merge 到 spike-15 tfidf 别名）。**无 DSN 门**（route_text 纯，回退仅 kill switch → `fallback 0%` 恒成立）。3 case（dual-agree / abstain-llm / offline-lexical-via-health）+ `RUST_ANYTHING_UNIT_ROUTING_DOMAIN` 回退字节等价；`app replay` 228→**231/231、fallback 0%**、`make test` 671 OK。abstain-disagree / abstain-offline / llm-only 分支由 Rust 代码逐条对齐 `route_text` 行号锁定，未单列录制 case（同 sA1 dim-mismatch 留后续 fuzz 补面口径）。
 - **sA3 ingest_with_routing**：组合 sA1/sA2 输入形态 + 固定 `valid_from` + canned embedding，产出 = node 落库（版本链写面已收口）+ review_queue classify 入队；契约投影用既有「写后读」组合模式（effects + stdout 双证）。
 - 每片完成后：`ta-data-storage.md`/`ta-data-flow.md` 对应条目回填，三片全收口后可另立 ADR 把 domain 胶合层 Destination 正式转 Rust（届时才触及 ADR-0018 §一「工具编码」行）。
 
@@ -51,7 +52,7 @@ status: accepted
 
 ## 五、诚实边界（本 ADR 不冒充的事）
 
-- 本 ADR 是**方案与可行性判定**，不是 domain 迁移完成声明；sA1–sA3 未开工。
+- 本 ADR 是**方案与可行性判定**，不是 domain 迁移完成声明；收口进度以 §三 各片 ✅ 为准（截至 2026-12-01：sA1/sA2 已 `app replay` 收口，sA3 待实施）。即便 sA1–sA3 全绿，也只证「给定 provider 输出两侧胶合等价」，**不等于** domain Destination 转 Rust——转 owner 仍须三片全收口后另立 ADR。
 - 不主张「Rust 与 Python 对真模型输入等价」——该命题无定义；主张的是「给定同一 provider 输出，两侧胶合逐字节等价」。
 - provider 层（含 `zkc_capture` success path 的 `not-ported` 现状）不在本方案移植范围。
 - 与 ADR-0018 的关系：本 ADR 兑现其 §决策摘要 4 为 domain 翻案预留的前置——「须先有可固化录制缝的技术方案」；前置自此**成立**，但翻案仍需逐片证据 + 新 ADR。

@@ -1,0 +1,10 @@
+{
+  "track": "static",
+  "confidence": 0.7,
+  "llm_track": "static",
+  "llm_conf": 0.9,
+  "lexical_track": "static",
+  "lexical_conf": 0.7,
+  "source": "dual-agree",
+  "aborted": null
+}

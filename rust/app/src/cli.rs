@@ -36,6 +36,7 @@ pub const UNIT_COMMANDS: &[&str] = &[
     "unit-node-save",
     "unit-node-orchestrate",
     "unit-search-domain",
+    "unit-routing-domain",
 ];
 
 fn rest() -> Arg {

@@ -1,0 +1,10 @@
+{
+  "track": "unrouted",
+  "confidence": 0.1,
+  "llm_track": "vague",
+  "llm_conf": 0.1,
+  "lexical_track": "static",
+  "lexical_conf": 0.7,
+  "source": "abstain-llm",
+  "aborted": "llm-low-confidence-or-vague"
+}

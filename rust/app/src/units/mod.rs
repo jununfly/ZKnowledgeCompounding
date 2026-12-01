@@ -28,6 +28,7 @@ mod orchestrate;
 mod search_domain;
 mod operator_guard;
 mod percentile;
+mod routing_domain;
 mod r14_judgment;
 mod review_gate;
 mod schedule_render;
@@ -504,6 +505,19 @@ pub fn dispatch(command: &str, matches: &ArgMatches) -> Option<ExitCode> {
                 return Some(harness_fallback("scripts/zkc_search.py", &name, &args));
             }
             search_domain::run(&name, &args, dsn.as_deref())
+        }
+        // sA2 (ADR-0021): routing dual-signal merge. `route_text` is pure — no DB, so there is
+        // no `dsn.is_none()` fallback. Only the kill switch leaves Rust (to zkc_routing.py).
+        // `routing_domain::run` always answers for a known fn → replay keeps fallback at 0%.
+        "unit-routing-domain" => {
+            let (name, _raw, args) = match unit_args(matches) {
+                Ok(parsed) => parsed,
+                Err(code) => return Some(code),
+            };
+            if sent_to_original("ROUTING_DOMAIN") {
+                return Some(harness_fallback("scripts/zkc_routing.py", &name, &args));
+            }
+            routing_domain::run(&name, &args, None)
         }
         crate::cli::ROOT => {
             if sent_to_original("METRICS_SNAPSHOT") {
