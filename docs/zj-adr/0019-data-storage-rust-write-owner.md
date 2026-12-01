@@ -12,7 +12,7 @@ status: accepted
 
 1. **Data Storage 访问层的默认实现语言翻正为 Rust**：除「留用非 Rust 收益足够高」的部件外，对同一 PostgreSQL + pgvector 载体的读写访问一律以 Rust sqlx 为目标 owner。`src/zkc/repository/pg.py` 就此从「生产 owner」退为「未迁部分的现网实现 + 录制期 oracle」。
 2. **物理载体不变**：表结构、`0001`–`0011` 迁移、双时态（`valid_from/valid_to` + `tx_from/tx_to`）版本链语义、embedding 双列、OCC `version_seq` 均不改。改的是 owner 语言，不是数据模型。schema 是两套实现共同且唯一的真相源（与 ADR-0018「schema 为唯一真相」一致）。
-3. **取代范围**：本 ADR **仅**就「确定性 SQL 访问写面」的 Destination 局部收窄 ADR-0018 的「Rust 前门 + Python domain 委托、双运行为既定成本」口径。ADR-0018 其余边界（domain 逻辑 `search`/`ingest`/`routing` 因 LLM/embedding 非确定性缝留 Python、CLI 语法 `size` 启发式待新 ADR）继续有效，本 ADR 不触及。
+3. **取代范围**：本 ADR **仅**就「确定性 SQL 访问写面」的 Destination 局部收窄 ADR-0018 的「Rust 前门 + Python domain 委托、双运行为既定成本」口径。ADR-0018 其余边界（domain 逻辑 `search`/`ingest`/`routing` 因 LLM/embedding 非确定性缝留 Python、CLI 语法 `size` 已由 ADR-0020 判定不翻案）继续有效，本 ADR 不触及。
 4. **翻正的前提是逐片证据门**：Destination 的接受 ≠ 代码已迁。每一写片 cutover 须满足 §四 DoD（app-replay 100% / fallback 0%，且不变式等价），在此之前该写面仍由 Python 拥有。
 
 ## 一、为什么 Data Storage 写面可 Rust-first（边界定性）
@@ -66,7 +66,7 @@ ADR-0018 §一 把迁移边界分四类。Data Storage 写面落在 **「Q5 data
 ## 六、与 ADR-0018 的关系（取代范围明示）
 
 - **本 ADR 取代**：ADR-0018 中「Data Storage 确定性 SQL 写面属于『永久留 Python』双运行时成本」这一含义（§决策摘要 3 在存储写面范围内失效）。
-- **ADR-0018 继续有效**：前门 + 回退 + 「录制期 Python 原实现为唯一 oracle」不变式；domain 逻辑边界分类学（§一 后三类）；CLI `size` 待新 ADR；§五 Q2=C Web 层退迁移范围。
+- **ADR-0018 继续有效**：前门 + 回退 + 「录制期 Python 原实现为唯一 oracle」不变式；domain 逻辑边界分类学（§一 后三类）；CLI `size` 已由 ADR-0020 判定不翻案；§五 Q2=C Web 层退迁移范围。
 - 落地方向记录于 [`docs/architecture/ta-data-storage.md`](../architecture/ta-data-storage.md)「目标架构（[planned]）」节，该节须与本 ADR 同步；页面 `[planned]` 不等于写面已 owner 化。
 
 ## 验证证据（决策时点）

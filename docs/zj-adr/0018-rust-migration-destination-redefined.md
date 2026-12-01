@@ -3,7 +3,9 @@
 日期：2026-11-29
 状态：已接受（zj 2026-11-29 拍板）
 
-> **2026-12-01 局部更新（ADR-0019）**：本 ADR「Data Storage 确定性 SQL 写面属于永久双运行时成本」的含义已被 [ADR-0019](0019-data-storage-rust-write-owner.md) 局部取代——访问写面默认 owner 转 Rust。本 ADR 其余口径（前门 + 回退 + oracle 不变式、domain 逻辑边界分类学、CLI `size` 待新 ADR、Q2=C Web 退迁移）继续有效。
+> **2026-12-01 局部更新（ADR-0019）**：本 ADR「Data Storage 确定性 SQL 写面属于永久双运行时成本」的含义已被 [ADR-0019](0019-data-storage-rust-write-owner.md) 局部取代——访问写面默认 owner 转 Rust。本 ADR 其余口径（前门 + 回退 + oracle 不变式、domain 逻辑边界分类学、CLI `size` 已由 ADR-0020 判定不翻案、Q2=C Web 退迁移）继续有效。
+>
+> **2026-12-01 CLI 翻案入口关闭（ADR-0020）**：§决策摘要 4 预留的「CLI `size` 翻案入口」已由 [ADR-0020](0020-cli-size-heuristic-verdict.md) 履行并判定**不翻案**——CLI 维持 Python owner，`size` 门禁 DoD 不放宽（13.4x 为声明式解析树系统性误报，记录在案）。
 
 ## 决策摘要（现行权威）
 
@@ -30,7 +32,7 @@
 | Q5 dataclass/Storage | 黑盒可证（A 路径） | unit bridge `_enc` 编不出 dataclass | `metrics_report` 之外的 7 个 `MetricInputs` 函数 | `metrics_report` 已走 A 路径迁 Rust；其余 7 个留 Python（report 中间计算，不造成生产双运行时） |
 | 工具编码 | 不可（无 oracle） | bridge `_enc` 编不出 `Storage`/域对象；LLM/embedding 非确定性缝 | `search`/`ingest`/`routing` | 永久留 Python；Rust 侧编排壳委托；`zkc_capture` success path 返回 `not-ported` |
 | 价值 + oracle 强度 | 可桥但弱 oracle | 无单测 + 收益错配（CI 门非 app） | `_slice_function`/`_is_roadmap_carrier` | 永久留 Python；不在生产路径，与双运行时零关联 |
-| 库/语法编码 | 可证（behavior 13/13） | 仅 `size` 启发式系统性误判（13.4x） | `cli.parse_args`/`_make_parser` | 留 Python；`rust/cli-clap-rs` 实证勿 enable；翻案入口见 §决策摘要 4 |
+| 库/语法编码 | 可证（behavior 13/13） | 仅 `size` 启发式系统性误判（13.4x） | `cli.parse_args`/`_make_parser` | 留 Python；`rust/cli-clap-rs` 实证勿 enable；翻案入口已由 [ADR-0020](0020-cli-size-heuristic-verdict.md) 履行（判定不翻案，2026-12-01） |
 
 ## 二、技术损益
 
