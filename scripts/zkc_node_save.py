@@ -90,7 +90,8 @@ def main() -> int:
     ap.add_argument("--mode", default="save",
                     choices=["save", "decay", "interval", "reviewed", "archive",
                              "embedding", "assembly", "audit", "purge",
-                             "history", "bytrack", "schedulable"])
+                             "history", "bytrack", "schedulable",
+                             "ctx-members", "ctx-for-node"])
     ap.add_argument("--node-id", dest="node_id", required=True)
     ap.add_argument("--title", default=None)
     ap.add_argument("--content", default=None)
@@ -294,6 +295,45 @@ def main() -> int:
                 }
                 for r in sorted(rows, key=lambda x: str(x.id))
             ],
+        }
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.mode == "ctx-members":
+        node_ids = [UUID(x) for x in args.node_ids.split(",") if x]
+        try:
+            ctx_id, _tid = store.assemble_context(args.scope, node_ids, args.title, args.weight)
+        except ValueError as exc:
+            print(json.dumps({"error": f"ValueError: {exc}"}, ensure_ascii=False, indent=2))
+            return 1
+        members = store.contexts.list_members(ctx_id)  # pg.py:812，无 ORDER BY
+        out = {
+            "mode": "ctx-members",
+            "count": len(members),
+            "members": sorted(str(m) for m in members),
+        }
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.mode == "ctx-for-node":
+        try:
+            store.assemble_context(args.scope, [node_id], args.title, 1.0)
+        except ValueError as exc:
+            print(json.dumps({"error": f"ValueError: {exc}"}, ensure_ascii=False, indent=2))
+            return 1
+        ctxs = store.contexts.list_for_node(node_id)  # pg.py:820，无 ORDER BY
+        out = {
+            "mode": "ctx-for-node",
+            "node_id": args.node_id,
+            "count": len(ctxs),
+            "contexts": sorted(
+                (
+                    {"scope": c.scope, "label": c.label, "title": c.title,
+                     "version_seq": c.version_seq}
+                    for c in ctxs
+                ),
+                key=lambda d: (d["scope"], d["title"] or ""),
+            ),
         }
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0

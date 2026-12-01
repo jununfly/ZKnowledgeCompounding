@@ -39,43 +39,7 @@ pub(crate) async fn run_assembly(dsn: &str, p: &Value) -> Result<Value, NsErr> {
     }
 
     let pool = crate::db::acquire(dsn).await?;
-    // pg.py:1166 record_transform (params is Json(params) jsonb).
-    let params = json!({ "scope": scope, "node_ids": node_ids });
-    let tid: String = sqlx::query_scalar(
-        "INSERT INTO public.transform (kind, params) VALUES ($1, $2::jsonb) RETURNING id::text",
-    )
-    .bind("context_assembly")
-    .bind(serde_json::to_string(&params).unwrap_or_default())
-    .fetch_one(&pool)
-    .await
-    .map_err(|e| NsErr::Plain(format!("transform: {e}")))?;
-    // pg.py:760 contexts.save INSERT branch (version_seq=1, RETURNING id).
-    let ctx_id: String = sqlx::query_scalar(
-        "INSERT INTO public.context (scope, label, title, produced_by, version_seq) \
-         VALUES ($1::context_scope, $2, $3, $4::uuid, 1) RETURNING id::text",
-    )
-    .bind(&scope)
-    .bind(Option::<String>::None)
-    .bind(&title)
-    .bind(&tid)
-    .fetch_one(&pool)
-    .await
-    .map_err(|e| NsErr::Plain(format!("context: {e}")))?;
-    // pg.py add_member: ON CONFLICT (context_id, node_id) DO UPDATE SET weight.
-    for nid in &node_ids {
-        sqlx::query(
-            "INSERT INTO public.context_member (context_id, node_id, weight, produced_by) \
-             VALUES ($1::uuid, $2::uuid, $3, $4::uuid) \
-             ON CONFLICT (context_id, node_id) DO UPDATE SET weight = EXCLUDED.weight",
-        )
-        .bind(&ctx_id)
-        .bind(nid)
-        .bind(weight as f32)
-        .bind(&tid)
-        .execute(&pool)
-        .await
-        .map_err(|e| NsErr::Plain(format!("member: {e}")))?;
-    }
+    let (_ctx_id, tid) = assemble(&pool, &scope, &title, weight, &node_ids).await?;
 
     let before = counts(&pool).await?;
     // pg.py:1285 revert_assembly: count contexts produced by tid, then DELETE transform —
@@ -99,6 +63,137 @@ pub(crate) async fn run_assembly(dsn: &str, p: &Value) -> Result<Value, NsErr> {
         "before": before,
         "reverted": reverted,
         "after": after,
+    }))
+}
+
+/// Shared assemble_context (pg.py:1272-1283): record_transform → context INSERT
+/// (version_seq=1) → add_member ×N (ON CONFLICT DO UPDATE weight). Used by the
+/// assembly write case and the rA3 context-read compositions.
+async fn assemble(
+    pool: &sqlx::PgPool,
+    scope: &str,
+    title: &Option<String>,
+    weight: f64,
+    node_ids: &[String],
+) -> Result<(String, String), NsErr> {
+    // pg.py:1166 record_transform (params is Json(params) jsonb).
+    let params = json!({ "scope": scope, "node_ids": node_ids });
+    let tid: String = sqlx::query_scalar(
+        "INSERT INTO public.transform (kind, params) VALUES ($1, $2::jsonb) RETURNING id::text",
+    )
+    .bind("context_assembly")
+    .bind(serde_json::to_string(&params).unwrap_or_default())
+    .fetch_one(pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("transform: {e}")))?;
+    // pg.py:760 contexts.save INSERT branch (version_seq=1, RETURNING id).
+    let ctx_id: String = sqlx::query_scalar(
+        "INSERT INTO public.context (scope, label, title, produced_by, version_seq) \
+         VALUES ($1::context_scope, $2, $3, $4::uuid, 1) RETURNING id::text",
+    )
+    .bind(scope)
+    .bind(Option::<String>::None)
+    .bind(title)
+    .bind(&tid)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("context: {e}")))?;
+    // pg.py add_member: ON CONFLICT (context_id, node_id) DO UPDATE SET weight.
+    for nid in node_ids {
+        sqlx::query(
+            "INSERT INTO public.context_member (context_id, node_id, weight, produced_by) \
+             VALUES ($1::uuid, $2::uuid, $3, $4::uuid) \
+             ON CONFLICT (context_id, node_id) DO UPDATE SET weight = EXCLUDED.weight",
+        )
+        .bind(&ctx_id)
+        .bind(nid)
+        .bind(weight as f32)
+        .bind(&tid)
+        .execute(pool)
+        .await
+        .map_err(|e| NsErr::Plain(format!("member: {e}")))?;
+    }
+    Ok((ctx_id, tid))
+}
+
+/// rA3 · contexts.list_members (pg.py:812) composed with assemble: assemble a context
+/// over node_ids, then read its member ids. No ORDER BY in pg.py ⇒ both sides sort.
+pub(crate) async fn run_ctx_members(dsn: &str, p: &Value) -> Result<Value, NsErr> {
+    let scope = p.get("scope").and_then(Value::as_str).unwrap_or("self_loop").to_string();
+    let title = p.get("title").and_then(Value::as_str).map(str::to_string);
+    let weight = p.get("weight").and_then(Value::as_f64).unwrap_or(1.0);
+    let node_ids: Vec<String> = p
+        .get("node_ids")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    if scope != "self_loop" && scope != "higher_dim" {
+        return Err(NsErr::Plain(format!("ValueError: invalid scope: {scope}")));
+    }
+    let pool = crate::db::acquire(dsn).await?;
+    let (ctx_id, _tid) = assemble(&pool, &scope, &title, weight, &node_ids).await?;
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT node_id::text FROM public.context_member WHERE context_id = $1::uuid",
+    )
+    .bind(&ctx_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("members: {e}")))?;
+    let mut members = rows;
+    members.sort();
+    Ok(json!({
+        "mode": "ctx-members",
+        "count": members.len(),
+        "members": members,
+    }))
+}
+
+/// rA3 · contexts.list_for_node (pg.py:820) composed with assemble: assemble contexts
+/// over node N, then read the contexts joined via context_member. No ORDER BY ⇒ both
+/// sides sort by (scope, title). Random ids/produced_by never cross stdout.
+pub(crate) async fn run_ctx_for_node(dsn: &str, p: &Value) -> Result<Value, NsErr> {
+    let node_id = p.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let scope = p.get("scope").and_then(Value::as_str).unwrap_or("self_loop").to_string();
+    let title = p.get("title").and_then(Value::as_str).map(str::to_string);
+    if scope != "self_loop" && scope != "higher_dim" {
+        return Err(NsErr::Plain(format!("ValueError: invalid scope: {scope}")));
+    }
+    let pool = crate::db::acquire(dsn).await?;
+    assemble(&pool, &scope, &title, 1.0, &[node_id.clone()]).await?;
+    let rows = sqlx::query(
+        "SELECT c.scope::text AS scope, c.label, c.title, c.version_seq \
+         FROM public.context c \
+         JOIN public.context_member cm ON cm.context_id = c.id \
+         WHERE cm.node_id = $1::uuid",
+    )
+    .bind(&node_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("for-node: {e}")))?;
+    let mut items: Vec<(String, String, Value)> = rows
+        .iter()
+        .map(|r| {
+            let scope: String = r.get("scope");
+            let title: Option<String> = r.get("title");
+            (
+                scope.clone(),
+                title.clone().unwrap_or_default(),
+                json!({
+                    "scope": scope,
+                    "label": r.get::<Option<String>, _>("label"),
+                    "title": title,
+                    "version_seq": r.get::<i64, _>("version_seq"),
+                }),
+            )
+        })
+        .collect();
+    items.sort_by(|a, b| (a.0.clone(), a.1.clone()).cmp(&(b.0.clone(), b.1.clone())));
+    let items: Vec<Value> = items.into_iter().map(|(_, _, v)| v).collect();
+    Ok(json!({
+        "mode": "ctx-for-node",
+        "node_id": node_id,
+        "count": items.len(),
+        "contexts": items,
     }))
 }
 
@@ -199,7 +294,7 @@ async fn counts(pool: &sqlx::PgPool) -> Result<Value, NsErr> {
 
 /// Front-door entry for `unit-node-orchestrate` (tk4). `None` DSN → no DB → original.
 pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process::ExitCode> {
-    if !matches!(name, "assembly" | "audit" | "purge") {
+    if !matches!(name, "assembly" | "audit" | "purge" | "ctx-members" | "ctx-for-node") {
         return Some(crate::units::fail(format!("unknown node-orchestrate fn: {name}")));
     }
     let Some(dsn) = dsn else {
@@ -209,6 +304,8 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process
     let res: Result<Value, NsErr> = match name {
         "assembly" => crate::db::block_on(run_assembly(dsn, &params)),
         "audit" => crate::db::block_on(run_audit(dsn, &params)),
+        "ctx-members" => crate::db::block_on(run_ctx_members(dsn, &params)),
+        "ctx-for-node" => crate::db::block_on(run_ctx_for_node(dsn, &params)),
         _ => crate::db::block_on(run_purge(dsn, &params)),
     };
     match res {

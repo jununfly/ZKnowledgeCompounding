@@ -14,3 +14,8 @@ history/list_by_track → load_schedulable → contexts 读 → misc 小读面�
 - harness 增 mode schedulable；Rust node_save.rs 增 schedulable（recorded-literal 复合查询）。
 - 语义对齐：EXTRACT(epoch)::float8/86400 对齐 timedelta.total_seconds()/86400；无 ORDER BY ⇒ 两侧按 id 排序；decay ::text 往返；captured 双 EXISTS 原样。
 - 验证：app replay 219→220/220、fallback 0%；make test 671 OK。
+
+## rA3 完成（2026-12-01）· contexts.list_members/list_for_node
+- orchestrate.rs 重构：assemble 助手抽出（assembly/ctx 读共用）；增 ctx-members/ctx-for-node 两读 fn。
+- 语义：两读 pg.py 均无 ORDER BY ⇒ 两侧投影排序（members 按 id、contexts 按 (scope,title)）；随机 id/produced_by 不穿契约；scope 先验复用 assembly 语义。
+- 验证：app replay 220→222/222、fallback 0%；make test 671 OK。

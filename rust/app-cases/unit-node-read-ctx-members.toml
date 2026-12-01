@@ -1,0 +1,5 @@
+bin.name = "metrics-snapshot"
+args = ["unit-node-orchestrate", "ctx-members", '[{"scope":"higher_dim","node_ids":["00000000-0000-0000-0000-000000000001","00000000-0000-0000-0000-000000000002"],"title":"rA3 ctx","weight":1.0}]']
+env.add.ZKC_PG_DSN = "postgresql://postgres:zkc@localhost:55433/zkc_metric_record"
+status.code = 0
+fs.sandbox = true
