@@ -73,6 +73,14 @@
 - **Q2 = C（Web 层）**：**不保留 Web**——`/browse`、`/review` 等 Web 能力退出迁移范围，
   无 Rust 对应实现，D3/D4/D5 随之关闭。这不等于生产 Python Web 已下线；
   `src/zkc/**` 仍是现行生产实现。
+  **2026-12-01 处置评估（E 项）：Web 维持 Python 现网运行，定性收窄为「transport 壳」**——
+  ① `b14d1aa` 已把业务逻辑剥离（`web.review→zkc.review`、`build_routers→zkc.routing`），
+  Web 现为 1,109 行纯 FastAPI transport 壳，与 CLI/MCP 消费同一 domain 函数，无双运行时
+  主体；② Rust 化收益为零（Rust 前门走 MCP stdio，无 HTTP 消费者；Q2=C 口径不变）；
+  ③ 职能现状：每日循环 `/review/api/observe/auto` 已被 CLI `zkc daily` 取代（ADR-0007
+  Form B 双入口等价，不删路由）；`/review` HITL UI + tombstone restore + `/browse`
+  `/metrics` 读面仍是复审闭环唯一人机界面，`make serve` 与 dogfood drive 依赖其存活；
+  ④ 退役为非目标——Web 是「非迁移对象 + 维持现网」，删除或冻结须由 zj 新决策发起。
 - **Q3 = C + 修正**：Rust 测试仅作日常回归；录制/证明期以 Python 原实现为唯一 oracle，
   录制前不得改写 Python 测试。
 - **Q4 = A**：`src/zkc/decay.py` 为首 port 切片（工具链与纪律证明），非长期范围约束。
