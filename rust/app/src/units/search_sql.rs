@@ -16,7 +16,6 @@ use std::process::ExitCode;
 
 use serde_json::{Map, Value, json};
 use sqlx::Row;
-use sqlx::postgres::PgPoolOptions;
 
 const SELECT_COLS: &str =
     "id::text, title, content, track::text, round(COALESCE(decay_score, 0)::numeric, 4)::float8 AS decay, \
@@ -34,11 +33,7 @@ fn order_clause(order: &str) -> Option<&'static str> {
 }
 
 pub(crate) async fn run_query(dsn: &str, p: &Value) -> Result<Vec<Value>, String> {
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(dsn)
-        .await
-        .map_err(|e| format!("connect: {e}"))?;
+    let pool = crate::db::acquire(dsn).await?;
 
     let get = |key: &str| p.get(key).cloned().unwrap_or(Value::Null);
     let track = get("track").as_str().map(str::to_string);
@@ -95,7 +90,6 @@ pub(crate) async fn run_query(dsn: &str, p: &Value) -> Result<Vec<Value>, String
         .fetch_all(&pool)
         .await
         .map_err(|e| format!("search query: {e}"))?;
-    pool.close().await;
 
     let hits = rows
         .iter()
@@ -117,18 +111,13 @@ pub(crate) async fn run_query(dsn: &str, p: &Value) -> Result<Vec<Value>, String
 
 /// pg.py `search_by_embedding`: cosine `<=>` top-k over the whitelisted vector column.
 pub(crate) async fn run_embedding(dsn: &str, p: &Value) -> Result<Vec<Value>, String> {
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(dsn)
-        .await
-        .map_err(|e| format!("connect: {e}"))?;
+    let pool = crate::db::acquire(dsn).await?;
 
     // EMBEDDING_COLUMNS whitelist (interpolated into SQL, matching pg.py).
     let column = match p.get("column").and_then(Value::as_str) {
         Some(c @ ("embedding" | "embedding_4096")) => c.to_string(), // recorded-literal: pg.py EMBEDDING_COLUMNS
         _ => {
             let shown = p.get("column").and_then(Value::as_str).unwrap_or_default();
-            pool.close().await;
             return Err(format!("invalid embedding column: '{shown}'"));
         }
     };
@@ -152,7 +141,6 @@ pub(crate) async fn run_embedding(dsn: &str, p: &Value) -> Result<Vec<Value>, St
         .fetch_all(&pool)
         .await
         .map_err(|e| format!("embedding query: {e}"))?;
-    pool.close().await;
 
     let hits = rows
         .iter()
@@ -186,11 +174,7 @@ fn as_num_i64(v: &Value) -> Option<i64> {
 /// `zkc_query` handler business payload: structured search (`pg.py::search`, encoder-less ⇒
 /// structured-only, created_desc) joined with each node's evidence_refs union (sorted distinct).
 pub(crate) async fn run_mcp_query(dsn: &str, p: &Value) -> Result<Vec<Value>, String> {
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(dsn)
-        .await
-        .map_err(|e| format!("connect: {e}"))?;
+    let pool = crate::db::acquire(dsn).await?;
     let q = p.get("query").and_then(Value::as_str).unwrap_or("").to_string();
     let limit = p.get("limit").and_then(as_num_i64).unwrap_or(20).max(1);
 
@@ -207,7 +191,6 @@ pub(crate) async fn run_mcp_query(dsn: &str, p: &Value) -> Result<Vec<Value>, St
         .fetch_all(&pool)
         .await
         .map_err(|e| format!("query: {e}"))?;
-    pool.close().await;
 
     let items = rows
         .iter()
@@ -228,11 +211,7 @@ pub(crate) async fn run_mcp_query(dsn: &str, p: &Value) -> Result<Vec<Value>, St
 /// `zkc_review_queue_list` payload: `pg.py::list_open` (resolved=false ORDER BY created_at), then
 /// the handler's `action` filter and `[:limit]`. created_at via UTC `to_char` (matches the contract).
 pub(crate) async fn run_rqlist(dsn: &str, p: &Value) -> Result<Vec<Value>, String> {
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(dsn)
-        .await
-        .map_err(|e| format!("connect: {e}"))?;
+    let pool = crate::db::acquire(dsn).await?;
     let rows = sqlx::query(
         "SELECT id::text, node_id::text, action, reason, \
          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS') || '+00:00' AS created_at \
@@ -241,7 +220,6 @@ pub(crate) async fn run_rqlist(dsn: &str, p: &Value) -> Result<Vec<Value>, Strin
     .fetch_all(&pool)
     .await
     .map_err(|e| format!("rqlist: {e}"))?;
-    pool.close().await;
 
     let action = p.get("action").and_then(Value::as_str).map(str::to_string);
     let limit = p.get("limit").and_then(as_num_i64).unwrap_or(50).max(0) as usize;
@@ -273,11 +251,7 @@ pub(crate) async fn run_rqlist(dsn: &str, p: &Value) -> Result<Vec<Value>, Strin
 /// & last_reviewed & last_reviewed+interval<=as_of & archived/deleted null), canonicalized by
 /// node_id (pg.py has no ORDER BY), then [:limit].
 pub(crate) async fn run_due(dsn: &str, p: &Value) -> Result<(Vec<Value>, usize), String> {
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(dsn)
-        .await
-        .map_err(|e| format!("connect: {e}"))?;
+    let pool = crate::db::acquire(dsn).await?;
     let as_of = p.get("as_of").and_then(Value::as_str).unwrap_or_default().to_string();
     let limit = p.get("limit").and_then(as_num_i64).unwrap_or(50).max(0);
     let surface = 0.6; // recorded-literal: tuning.SURFACE_THRESHOLD
@@ -297,7 +271,6 @@ pub(crate) async fn run_due(dsn: &str, p: &Value) -> Result<(Vec<Value>, usize),
         .fetch_all(&pool)
         .await
         .map_err(|e| format!("due: {e}"))?;
-    pool.close().await;
 
     let all = rows
         .iter()
@@ -322,11 +295,7 @@ pub(crate) async fn run_due(dsn: &str, p: &Value) -> Result<(Vec<Value>, usize),
 /// UPDATE is observable in stdout (dump.sh excludes review_queue). Mirrors handlers.py: injection
 /// guard (reusing injection-detection-rs, single truth) → UUID → membership → UPDATE → result dict.
 pub(crate) async fn run_resolve(dsn: &str, p: &Value) -> Result<Value, String> {
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(dsn)
-        .await
-        .map_err(|e| format!("connect: {e}"))?;
+    let pool = crate::db::acquire(dsn).await?;
 
     let attribution = p.get("attribution").and_then(Value::as_str).unwrap_or("").to_string();
     let item_id = p.get("item_id").and_then(Value::as_str).unwrap_or("").to_string();
@@ -374,7 +343,6 @@ pub(crate) async fn run_resolve(dsn: &str, p: &Value) -> Result<Value, String> {
     .fetch_all(&pool)
     .await
     .map_err(|e| format!("list: {e}"))?;
-    pool.close().await;
 
     Ok(json!({ "resolve": resolve, "remaining_ids": rows }))
 }
@@ -397,11 +365,7 @@ pub(crate) async fn resolve_raw(dsn: &str, a: &Value) -> Result<Value, String> {
         return Err(format!("检测到注入指令（{}）：HITL 归因不得由文档注入伪造", marker_list.join(", ")));
     }
 
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(dsn)
-        .await
-        .map_err(|e| format!("connect: {e}"))?;
+    let pool = crate::db::acquire(dsn).await?;
     let is_open: Option<String> = sqlx::query_scalar(
         "SELECT id::text FROM public.review_queue WHERE id = $1::uuid AND resolved=false",
     )
@@ -410,7 +374,6 @@ pub(crate) async fn resolve_raw(dsn: &str, a: &Value) -> Result<Value, String> {
     .await
     .map_err(|e| format!("membership: {e}"))?;
     if is_open.is_none() {
-        pool.close().await;
         return Err(format!("复审条目 {item_id} 不存在或已 resolved"));
     }
     sqlx::query("UPDATE public.review_queue SET resolved=true WHERE id = $1::uuid")
@@ -418,7 +381,6 @@ pub(crate) async fn resolve_raw(dsn: &str, a: &Value) -> Result<Value, String> {
         .execute(&pool)
         .await
         .map_err(|e| format!("update: {e}"))?;
-    pool.close().await;
 
     Ok(json!({
         "resolved": true, "item_id": item_id, "attribution": attribution,
@@ -443,12 +405,8 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<ExitCode> {
         }
     }
     let dsn = dsn?;
-    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(rt) => rt,
-        Err(e) => return Some(emit_err(format!("runtime: {e}"))),
-    };
     match name {
-        "structured" => match rt.block_on(run_query(dsn, &params)) {
+        "structured" => match crate::db::block_on(run_query(dsn, &params)) {
             Ok(hits) => {
                 let count = hits.len();
                 let out = json!({
@@ -460,7 +418,7 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<ExitCode> {
             }
             Err(e) => Some(emit_err(e)),
         },
-        "embedding" => match rt.block_on(run_embedding(dsn, &params)) {
+        "embedding" => match crate::db::block_on(run_embedding(dsn, &params)) {
             Ok(hits) => {
                 let count = hits.len();
                 let out = json!({ "hits": hits, "count": count });
@@ -471,7 +429,7 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<ExitCode> {
         },
         "query" => {
             let scope = params.get("scope").and_then(Value::as_str).unwrap_or("public").to_string();
-            match rt.block_on(run_mcp_query(dsn, &params)) {
+            match crate::db::block_on(run_mcp_query(dsn, &params)) {
                 Ok(items) => {
                     let count = items.len();
                     let out = json!({
@@ -484,7 +442,7 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<ExitCode> {
                 Err(e) => Some(emit_err(e)),
             }
         }
-        "list" => match rt.block_on(run_rqlist(dsn, &params)) {
+        "list" => match crate::db::block_on(run_rqlist(dsn, &params)) {
             Ok(items) => {
                 let count = items.len();
                 let out = json!({ "items": items, "count": count, "include_resolved": false });
@@ -495,7 +453,7 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<ExitCode> {
         },
         "due" => {
             let as_of = params.get("as_of").and_then(Value::as_str).unwrap_or("").to_string();
-            match rt.block_on(run_due(dsn, &params)) {
+            match crate::db::block_on(run_due(dsn, &params)) {
                 Ok((items, due_count)) => {
                     let out = json!({
                         "as_of": as_of, "items": items, "due_count": due_count,
@@ -507,7 +465,7 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<ExitCode> {
                 Err(e) => Some(emit_err(e)),
             }
         }
-        "resolve" => match rt.block_on(run_resolve(dsn, &params)) {
+        "resolve" => match crate::db::block_on(run_resolve(dsn, &params)) {
             Ok(out) => {
                 println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
                 Some(ExitCode::SUCCESS)

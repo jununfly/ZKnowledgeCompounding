@@ -1,0 +1,518 @@
+//! sqlx A-path for the node VERSION-CHAIN write slice (dp-driven tk1; ADR-0019 §二
+//! 「node 版本链写面」). Mirrors `scripts/zkc_node_save.py` (process-only contract
+//! harness) driving `pg.py::PgNodeRepository.save`'s update branch:
+//! SELECT … FOR UPDATE → INSERT INTO node_history (tx_to=clock_timestamp()) →
+//! UPDATE node (version_seq+1, tx_from=clock_timestamp(), WHERE version_seq=expect),
+//! one transaction per save, repeated `times` times.
+//!
+//! Parity notes:
+//!   * The harness does a full-column `save` (pg.py rewrites every column from the
+//!     Node dataclass). On the seeded rows that is state-equivalent to setting
+//!     title/content only: the harness round-trips every other column through the
+//!     dataclass unchanged (real→float→real, interval→timedelta→interval are exact),
+//!     so the oracle writes those columns back with their own current values. The
+//!     Rust mirror therefore updates only title/content + version_seq/tx_from —
+//!     identical final DB state.
+//!   * node_history is dump-invisible (dump.sh excludes it), so the write is made
+//!     observable the same way the harness does: a follow-up history projection
+//!     (version_seq, title) in stdout — the version-chain analogue of the resolve
+//!     slice's resolve-then-list composition.
+//!   * clock_timestamp() instants never cross the stdout contract (ids + version_seq
+//!     only), matching the harness.
+//!   * The `WHERE version_seq=$expect` guard is kept even though under FOR UPDATE it
+//!     cannot miss (pg.py:148-153), preserving the recorded statement shape.
+//! Missing node → `{"error": "ValueError: node <id> not found"}`, exit 1 (harness contract).
+
+use serde_json::{Value, json};
+use sqlx::Row;
+
+pub(crate) async fn run_save(dsn: &str, p: &Value) -> Result<Value, String> {
+    let node_id = p.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let title = p.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+    let content = p.get("content").and_then(Value::as_str).map(str::to_string);
+    let times = p.get("times").and_then(Value::as_i64).unwrap_or(1).max(1);
+
+    let pool = crate::db::acquire(dsn).await?;
+
+    // Harness guard: missing node → ValueError (recorded-literal).
+    let exists: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM public.node WHERE id = $1::uuid")
+            .bind(&node_id)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|e| format!("membership: {e}"))?;
+    if exists.is_none() {
+        return Err(format!("ValueError: node {node_id} not found"));
+    }
+
+    // pg.py::_locked_snapshot + save-update, per save: one transaction
+    // (FOR UPDATE → node_history snapshot → OCC UPDATE).
+    let mut version_seq: i64 = 1;
+    for _ in 0..times {
+        let mut tx = pool.begin().await.map_err(|e| format!("begin: {e}"))?;
+        let expect: i64 = sqlx::query_scalar(
+            "SELECT version_seq FROM public.node WHERE id = $1::uuid FOR UPDATE",
+        )
+        .bind(&node_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| format!("lock: {e}"))?;
+        // recorded-literal: pg.py:93-107 column list (includes embedding; embedding_4096
+        // is the derived column that never enters the bitemporal history).
+        sqlx::query(
+            "INSERT INTO public.node_history \
+                 (id, track, routing_confidence, title, content, valid_from, valid_to, \
+                  tx_from, decay_score, review_interval, last_reviewed_at, \
+                  attention_signal, created_at, embedding, archived_at, deleted_at, \
+                  baseline_interval, interval_source, tx_to, version_seq) \
+             SELECT id, track, routing_confidence, title, content, valid_from, valid_to, \
+                    tx_from, decay_score, review_interval, last_reviewed_at, \
+                    attention_signal, created_at, embedding, archived_at, deleted_at, \
+                    baseline_interval, interval_source, clock_timestamp(), version_seq \
+             FROM public.node WHERE id = $1::uuid",
+        )
+        .bind(&node_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("snapshot: {e}"))?;
+        // State-equivalent reduced UPDATE (see module notes) keeping the OCC guard and
+        // the clock_timestamp() tx_from bump (recorded-literal: pg.py:159-169).
+        version_seq = sqlx::query_scalar(
+            "UPDATE public.node SET title = $2, content = $3, \
+                 version_seq = version_seq + 1, tx_from = clock_timestamp() \
+             WHERE id = $1::uuid AND version_seq = $4 \
+             RETURNING version_seq",
+        )
+        .bind(&node_id)
+        .bind(&title)
+        .bind(&content)
+        .bind(expect)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| format!("update: {e}"))?;
+        tx.commit().await.map_err(|e| format!("commit: {e}"))?;
+    }
+
+    // Observable projection (recorded-literal: harness contract, sorted by version_seq).
+    // pg.py::history UNION-ALLs the current node row onto the chain; mirror it so the
+    // just-written version is visible in stdout.
+    let rows = sqlx::query(
+        "SELECT version_seq, title FROM public.node_history WHERE id = $1::uuid \
+         UNION ALL \
+         SELECT version_seq, title FROM public.node WHERE id = $1::uuid \
+         ORDER BY version_seq",
+    )
+    .bind(&node_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| format!("history: {e}"))?;
+    let history: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!({
+                "version_seq": r.get::<i64, _>("version_seq"),
+                "title": r.get::<Option<String>, _>("title"),
+            })
+        })
+        .collect();
+
+    Ok(json!({ "node_id": node_id, "version_seq": version_seq, "history": history }))
+}
+
+/// Front-door entry for `unit-node-save` (dp-driven tk1/tk2). `None` DSN → no DB → original.
+/// fns: `save` (tk1 version chain) · `decay` / `interval` (tk2 OCC conflict paths,
+/// mirroring scripts/zkc_node_save.py --mode decay|interval driving pg.py:331 update_decay /
+/// pg.py:362 set_interval with strict version_seq OCC).
+pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process::ExitCode> {
+    if !matches!(name, "save" | "decay" | "interval" | "reviewed" | "archive" | "embedding") {
+        return Some(crate::units::fail(format!("unknown node-save fn: {name}")));
+    }
+    let Some(dsn) = dsn else {
+        return None;
+    };
+    let params = args.first().cloned().unwrap_or(Value::Null);
+    let res: Result<Value, NsErr> = match name {
+        "save" => crate::db::block_on(run_save(dsn, &params)).map_err(NsErr::Plain),
+        "decay" => crate::db::block_on(run_decay(dsn, &params)),
+        "interval" => crate::db::block_on(run_interval(dsn, &params)),
+        "reviewed" => crate::db::block_on(run_reviewed(dsn, &params)),
+        "archive" => crate::db::block_on(run_archive(dsn, &params)),
+        _ => crate::db::block_on(run_embedding(dsn, &params)),
+    };
+    match res {
+        Ok(out) => {
+            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            Some(std::process::ExitCode::SUCCESS)
+        }
+        Err(NsErr::Plain(e)) => {
+            // recorded-literal: the harness prints {"error": …} with indent=2 (exit 1);
+            // units::fail's compact form would break byte parity with the recorded oracle.
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({ "error": e })).unwrap_or_default()
+            );
+            Some(std::process::ExitCode::from(1))
+        }
+        Err(NsErr::WithOutput(out, msg)) => {
+            // OCC conflict: the harness's projection body (read on the still-open txn)
+            // with "error" appended, then exit 1 — the process exit is what rolls back
+            // the uncommitted snapshot on the Python side.
+            let mut out = out;
+            out["error"] = json!(msg);
+            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            Some(std::process::ExitCode::from(1))
+        }
+    }
+}
+
+/// tk2 · strict-OCC light path (pg.py:331 update_decay): no node_history write, no tx_from
+/// bump, only decay_score + version_seq+1. `expect_version` present → strict OCC: a missed
+/// `AND version_seq=$expect` raises ConcurrentModification (recorded literal, harness
+/// prefixes "ConcurrentModification: "). `None` → legacy self-consistent bump.
+async fn run_decay(dsn: &str, p: &Value) -> Result<Value, NsErr> {
+    let node_id = p.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let decay = p.get("decay").and_then(Value::as_f64).unwrap_or(0.0);
+    let expect_version = p.get("expect_version").and_then(Value::as_i64);
+
+    let pool = crate::db::acquire(dsn).await?;
+    let exists: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM public.node WHERE id = $1::uuid")
+            .bind(&node_id)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|e| format!("exists: {e}"))?;
+    if exists.is_none() {
+        return Err(NsErr::Plain(format!("ValueError: node {node_id} not found")));
+    }
+
+    let mut tx = pool.begin().await.map_err(|e| format!("begin: {e}"))?;
+    let _current: i64 = sqlx::query_scalar(
+        "SELECT version_seq FROM public.node WHERE id = $1::uuid FOR UPDATE",
+    )
+    .bind(&node_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| format!("lock: {e}"))?;
+    // pg.py:348-353: expect prefers the caller's version when given; the occ clause is
+    // appended only in strict mode (recorded-literal).
+    let updated: Option<i64> = match expect_version {
+        Some(expect) => {
+            sqlx::query_scalar(
+                "UPDATE public.node SET decay_score = $2::real, version_seq = version_seq + 1 \
+                 WHERE id = $1::uuid AND version_seq = $3 RETURNING version_seq",
+            )
+            .bind(&node_id)
+            .bind(decay)
+            .bind(expect)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| format!("update: {e}"))?
+        }
+        None => {
+            sqlx::query_scalar(
+                "UPDATE public.node SET decay_score = $2::real, version_seq = version_seq + 1 \
+                 WHERE id = $1::uuid RETURNING version_seq",
+            )
+            .bind(&node_id)
+            .bind(decay)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| format!("update: {e}"))?
+        }
+    };
+    if expect_version.is_some() && updated.is_none() {
+        // pg.py:356-359 raises before commit; the harness's projection SELECTs then run on
+        // the SAME still-open transaction (psycopg), so they see the pre-rollback state.
+        // Mirror that: project in-tx, then roll back by dropping the tx (recorded-literal).
+        let out = projection_tx(&mut tx, &node_id, "decay").await?;
+        return Err(NsErr::WithOutput(out, format!(
+            "ConcurrentModification: node {node_id} decay 更新版本冲突：期望 version_seq={}",
+            expect_version.unwrap()
+        )));
+    }
+    let out = projection_tx(&mut tx, &node_id, "decay").await?;
+    tx.commit().await.map_err(|e| format!("commit: {e}"))?;
+    Ok(out)
+}
+
+/// tk2 · strict-OCC fact path (pg.py:362 set_interval): _locked_snapshot FIRST (node_history
+/// INSERT inside the same tx), then `UPDATE … version_seq+1, tx_from=clock_timestamp()` with
+/// the strict guard. On a strict miss the exception aborts before commit → the snapshot is
+/// rolled back with it (history_len observable invariant), matching the harness's psycopg
+/// process-exit rollback.
+async fn run_interval(dsn: &str, p: &Value) -> Result<Value, NsErr> {
+    let node_id = p.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let secs = p.get("interval_seconds").and_then(Value::as_i64).unwrap_or(0);
+    let source = p
+        .get("interval_source")
+        .and_then(Value::as_str)
+        .unwrap_or("replay")
+        .to_string();
+    let expect_version = p.get("expect_version").and_then(Value::as_i64);
+
+    let pool = crate::db::acquire(dsn).await?;
+    let exists: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM public.node WHERE id = $1::uuid")
+            .bind(&node_id)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|e| format!("exists: {e}"))?;
+    if exists.is_none() {
+        return Err(NsErr::Plain(format!("ValueError: node {node_id} not found")));
+    }
+
+    let mut tx = pool.begin().await.map_err(|e| format!("begin: {e}"))?;
+    let _current: i64 = sqlx::query_scalar(
+        "SELECT version_seq FROM public.node WHERE id = $1::uuid FOR UPDATE",
+    )
+    .bind(&node_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| format!("lock: {e}"))?;
+    // recorded-literal snapshot (pg.py:93-107 column list), identical to run_save.
+    sqlx::query(
+        "INSERT INTO public.node_history \
+             (id, track, routing_confidence, title, content, valid_from, valid_to, \
+              tx_from, decay_score, review_interval, last_reviewed_at, \
+              attention_signal, created_at, embedding, archived_at, deleted_at, \
+              baseline_interval, interval_source, tx_to, version_seq) \
+         SELECT id, track, routing_confidence, title, content, valid_from, valid_to, \
+                tx_from, decay_score, review_interval, last_reviewed_at, \
+                attention_signal, created_at, embedding, archived_at, deleted_at, \
+                baseline_interval, interval_source, clock_timestamp(), version_seq \
+         FROM public.node WHERE id = $1::uuid",
+    )
+    .bind(&node_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("snapshot: {e}"))?;
+    // pg.py:374-381: strict guard only when the caller holds a version; timedelta is
+    // materialized as make_interval(secs => …) so the stored interval value is identical.
+    let updated: Option<i64> = match expect_version {
+        Some(expect) => {
+            sqlx::query_scalar(
+                "UPDATE public.node SET review_interval = make_interval(secs => $2::int), \
+                      interval_source = $3, version_seq = version_seq + 1, \
+                      tx_from = clock_timestamp() \
+                 WHERE id = $1::uuid AND version_seq = $4 RETURNING version_seq",
+            )
+            .bind(&node_id)
+            .bind(secs as i32)
+            .bind(&source)
+            .bind(expect)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| format!("update: {e}"))?
+        }
+        None => {
+            sqlx::query_scalar(
+                "UPDATE public.node SET review_interval = make_interval(secs => $2::int), \
+                      interval_source = $3, version_seq = version_seq + 1, \
+                      tx_from = clock_timestamp() \
+                 WHERE id = $1::uuid RETURNING version_seq",
+            )
+            .bind(&node_id)
+            .bind(secs as i32)
+            .bind(&source)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| format!("update: {e}"))?
+        }
+    };
+    if expect_version.is_some() && updated.is_none() {
+        // pg.py:386-389 raises before commit; the harness then projects on the SAME open
+        // transaction — seeing the uncommitted snapshot (history_len grows) — before the
+        // process exits and psycopg rolls back. Mirror: project in-tx, then drop the tx.
+        let out = projection_tx(&mut tx, &node_id, "interval").await?;
+        return Err(NsErr::WithOutput(out, format!(
+            "ConcurrentModification: node {node_id} interval 设置版本冲突：期望 version_seq={}",
+            expect_version.unwrap()
+        )));
+    }
+    let out = projection_tx(&mut tx, &node_id, "interval").await?;
+    tx.commit().await.map_err(|e| format!("commit: {e}"))?;
+    Ok(out)
+}
+
+/// tk3 · light-path review touch (pg.py:432 mark_reviewed): `last_reviewed_at=at,
+/// decay_score=0`, no node_history write, no tx_from bump, no FOR UPDATE, no OCC guard —
+/// recorded-literal single UPDATE, repeated `times` times.
+async fn run_reviewed(dsn: &str, p: &Value) -> Result<Value, NsErr> {
+    let node_id = p.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let at = p
+        .get("at")
+        .and_then(Value::as_str)
+        .unwrap_or("2026-05-01T00:00:00+00")
+        .to_string();
+    let times = p.get("times").and_then(Value::as_i64).unwrap_or(1).max(1);
+
+    let pool = crate::db::acquire(dsn).await?;
+    for _ in 0..times {
+        sqlx::query(
+            "UPDATE public.node SET last_reviewed_at = $2::timestamptz, decay_score = 0, \
+                  version_seq = version_seq + 1 \
+             WHERE id = $1::uuid RETURNING version_seq",
+        )
+        .bind(&node_id)
+        .bind(&at)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|e| format!("update: {e}"))?;
+    }
+    let mut tx = pool.begin().await.map_err(|e| format!("begin: {e}"))?;
+    let out = projection_tx(&mut tx, &node_id, "reviewed").await?;
+    tx.commit().await.map_err(|e| format!("commit: {e}"))?;
+    Ok(out)
+}
+
+/// tk3 · light-path archive (pg.py:448): `archived_at=at` with the idempotence guard
+/// `AND archived_at IS NULL` — a second call no-ops and does NOT bump version_seq.
+/// No history, no tx_from bump, no FOR UPDATE (recorded-literal).
+async fn run_archive(dsn: &str, p: &Value) -> Result<Value, NsErr> {
+    let node_id = p.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let at = p
+        .get("at")
+        .and_then(Value::as_str)
+        .unwrap_or("2026-05-01T00:00:00+00")
+        .to_string();
+    let times = p.get("times").and_then(Value::as_i64).unwrap_or(1).max(1);
+
+    let pool = crate::db::acquire(dsn).await?;
+    for _ in 0..times {
+        sqlx::query(
+            "UPDATE public.node SET archived_at = $2::timestamptz, version_seq = version_seq + 1 \
+             WHERE id = $1::uuid AND archived_at IS NULL RETURNING version_seq",
+        )
+        .bind(&node_id)
+        .bind(&at)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|e| format!("update: {e}"))?;
+    }
+    let mut tx = pool.begin().await.map_err(|e| format!("begin: {e}"))?;
+    let out = projection_tx(&mut tx, &node_id, "archive").await?;
+    tx.commit().await.map_err(|e| format!("commit: {e}"))?;
+    Ok(out)
+}
+
+/// tk3 · light-path derived column write (pg.py:281 set_embedding_column): whitelist guard
+/// (ValueError literal, pg.py:286), FOR UPDATE + KeyError on missing node (pg.py:296), then
+/// `UPDATE SET <column>=$v::vector, version_seq+1` — no history, no tx_from bump, no OCC
+/// guard. The vector is the deterministic [lead,1,0,…] shape; it never crosses stdout.
+async fn run_embedding(dsn: &str, p: &Value) -> Result<Value, NsErr> {
+    let node_id = p.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let column = p.get("column").and_then(Value::as_str).unwrap_or("embedding").to_string();
+    let lead = p.get("lead").and_then(Value::as_i64).unwrap_or(9);
+
+    // recorded-literal: pg.py:285-286 raises BEFORE any DB round-trip. Python repr quotes
+    // with single quotes — Rust {:?} would emit double quotes and break byte parity.
+    if column != "embedding" && column != "embedding_4096" {
+        return Err(NsErr::Plain(format!(
+            "ValueError: invalid embedding column: '{column}'"
+        )));
+    }
+    let dim: usize = if column == "embedding" { 768 } else { 4096 };
+    // recorded-literal: pg.py::_vec_to_sql joins repr(float(x)) — 9.0/1.0/0.0 with the .0
+    // suffix, not bare integers (repr(float(9)) == "9.0").
+    let mut parts = Vec::with_capacity(dim);
+    parts.push(format!("{lead}.0"));
+    parts.push("1.0".to_string());
+    parts.extend(std::iter::repeat("0.0".to_string()).take(dim - 2));
+    let vec = format!("[{}]", parts.join(","));
+
+    let pool = crate::db::acquire(dsn).await?;
+    let mut tx = pool.begin().await.map_err(|e| format!("begin: {e}"))?;
+    let locked: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM public.node WHERE id = $1::uuid FOR UPDATE",
+    )
+    .bind(&node_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| format!("lock: {e}"))?;
+    if locked.is_none() {
+        // recorded-literal: pg.py:296 KeyError; the harness wraps it without repr quoting.
+        return Err(NsErr::Plain(format!("KeyError: node not found: {node_id}")));
+    }
+    // column is whitelist-checked above; recorded-literal statement shape (pg.py:297-301).
+    let stmt = format!(
+        "UPDATE public.node SET {column} = $2::vector, version_seq = version_seq + 1 \
+         WHERE id = $1::uuid RETURNING version_seq"
+    );
+    sqlx::query(&stmt)
+        .bind(&node_id)
+        .bind(&vec)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| format!("update: {e}"))?;
+    let out = projection_tx(&mut tx, &node_id, "embedding").await?;
+    tx.commit().await.map_err(|e| format!("commit: {e}"))?;
+    Ok(out)
+}
+
+/// Error carrying the pre-rollback projection so run() can print the harness-shaped
+/// body (with "error" appended) instead of the bare {"error": …} wrapper.
+pub(crate) enum NsErr {
+    Plain(String),
+    WithOutput(Value, String),
+}
+
+impl From<String> for NsErr {
+    fn from(e: String) -> Self {
+        NsErr::Plain(e)
+    }
+}
+
+impl From<NsErr> for String {
+    fn from(e: NsErr) -> String {
+        match e {
+            NsErr::Plain(s) => s,
+            NsErr::WithOutput(_, s) => s,
+        }
+    }
+}
+
+/// Observable projection shared by decay/interval (recorded-literal: harness `_projection`):
+/// current row version/decay/interval_source + node_history row count. Runs INSIDE the
+/// caller's transaction — on the conflict path that is the same open txn psycopg projects
+/// from (uncommitted snapshot visible).
+async fn projection_tx<'a>(
+    tx: &mut sqlx::Transaction<'a, sqlx::Postgres>,
+    node_id: &str,
+    mode: &str,
+) -> Result<Value, String> {
+    let row = sqlx::query(
+        // decay_score goes through ::text then f64 parse — mirroring psycopg's real→str→float
+        // round-trip so the JSON number is the same double (the f32→f64 widening would print
+        // 0.949999988079071 instead of 0.95; the cross-language real-precision pitfall
+        // documented in ADR-0019 §二).
+        "SELECT version_seq, decay_score::text AS decay_score, interval_source \
+         FROM public.node WHERE id = $1::uuid",
+    )
+    .bind(node_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|e| format!("projection: {e}"))?;
+    // recorded-literal: the harness counts `pg.py::history` rows, which UNION-ALLs the
+    // current node row onto the chain (same projection run_save mirrors) — hence +1.
+    let history_len: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ( \
+             SELECT id FROM public.node_history WHERE id = $1::uuid \
+             UNION ALL \
+             SELECT id FROM public.node WHERE id = $1::uuid) t",
+    )
+    .bind(node_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|e| format!("history_len: {e}"))?;
+    Ok(json!({
+        "node_id": node_id,
+        "mode": mode,
+        "version_seq": row.get::<i64, _>("version_seq"),
+        "history_len": history_len,
+        "decay_score": row
+            .get::<String, _>("decay_score")
+            .parse::<f64>()
+            .unwrap_or(0.0),
+        "interval_source": row.get::<Option<String>, _>("interval_source"),
+    }))
+}

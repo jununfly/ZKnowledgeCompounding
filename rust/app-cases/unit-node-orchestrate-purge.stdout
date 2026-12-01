@@ -1,0 +1,11 @@
+{
+  "mode": "purge",
+  "node_id": "00000000-0000-0000-0000-000000000002",
+  "context": 0,
+  "context_member": 0,
+  "transform": 1,
+  "node": 4,
+  "edge": 0,
+  "node_history": 0,
+  "node_deletion_audit": 0
+}

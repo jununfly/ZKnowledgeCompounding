@@ -1,0 +1,249 @@
+"""ZKC · node 版本链写面 + OCC 冲突路径（pg.py 写面）的 A 路径原始侧契约入口。
+
+process-only（非生产 transport），模式同 zkc_review_queue.py --mode resolve：在 seed 库上
+直接驱动生产 repository（get_storage("pg")），随后以确定性投影把「版本链写入 / 轻量派生 /
+严格 OCC 冲突」变成 stdout 可观察——dump.sh 不含 node_history，stdout 投影是唯一可比较面。
+
+modes:
+  save    --node-id U --title T [--content C] [--times 2]
+          pg.py:85 _locked_snapshot 的 FOR UPDATE → node_history 快照（tx_to=clock_timestamp()）
+          → version_seq+1 + tx_from=clock_timestamp() 的 OCC UPDATE，`--times N` 连续写。
+  decay   --node-id U --decay F [--expect-version N]
+          pg.py:331 update_decay 轻量派生路径：不写 node_history、不 bump tx_from，仅自增
+          version_seq。--expect-version 传入时做严格 OCC：版本未命中 → ConcurrentModification。
+  interval --node-id U --interval-seconds S --interval-source SRC [--expect-version N]
+          pg.py:362 set_interval 事实路径：先 _locked_snapshot 快照入历史再 UPDATE，
+          --expect-version 未命中 → ConcurrentModification（事务回滚，快照不入历史）。
+  reviewed --node-id U [--times 2]
+          pg.py:432 mark_reviewed 轻量路径：last_reviewed_at=at, decay_score=0，不入历史、
+          不 bump tx_from（tk3）。
+  archive --node-id U [--times 2]
+          pg.py:448 archive 轻量路径 + 幂等守卫（archived_at IS NULL）：二次调用 no-op、
+          version_seq 不再自增（tk3）。
+  embedding --node-id U --column embedding|embedding_4096 [--lead N]
+          pg.py:281 set_embedding_column：白名单校验（非法列 → ValueError）、FOR UPDATE、
+          无 OCC 守卫的轻量派生列写（tk3）；向量取 [lead,1,0,…] 确定形。
+          节点不存在 → KeyError（pg.py:296）。
+  assembly --scope self_loop|higher_dim --node-ids U1,U2 [--title T] [--weight F]
+          pg.py:1272 assemble_context + revert_assembly 组合（tk4）：scope 校验（非法 →
+          ValueError，先于任何写）、record_transform('context_assembly') → context 插入
+          → add_member ×N；随后 revert_assembly(tid)。计数投影锁定级联语义：
+          produced_by 对 transform ON DELETE CASCADE ⇒ revert 后 contexts/members 归零。
+  audit --node-id U --title T --kind tombstone|restore|purge --ttl N --operator O [--reason R]
+          pg.py:1334 append_deletion_audit：审计行插入（node_id 刻意无 FK）+ 计数投影。
+  purge --node-id U
+          pg.py:1371 purge_node → hard_delete：DELETE node，FK CASCADE 清关联表；
+          投影 nodes/edges/history/members 余量（tk4）。
+
+投影契约：{"node_id", "mode", "version_seq", "history_len", …}
+  - decay: 另含 decay_score / interval_source（读回，验证列被写）
+  - history_len 是关键可观察量：轻量路径恒 0 增长；冲突回滚时快照不计入。
+节点不存在 → {"error": "ValueError: node <id> not found"}，exit 1。
+冲突 → {"error": "ConcurrentModification: <msg>"}，exit 1（版本号保持原值可从投影读出）。
+时间戳（tx_from/tx_to/clock_timestamp）从不穿过 stdout 契约。
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import os
+import sys
+from uuid import UUID
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from zkc.repository import get_storage
+from zkc.repository.errors import ConcurrentModification
+
+
+def _projection(store, node_id: UUID, mode: str, error: str | None = None) -> dict:
+    node = store.nodes.get(node_id)
+    hist = store.nodes.history(node_id)
+    out: dict = {
+        "node_id": str(node_id),
+        "mode": mode,
+        "version_seq": node.version_seq,
+        "history_len": len(hist),
+        "decay_score": node.decay_score,
+        "interval_source": node.interval_source,
+    }
+    if error is not None:
+        out["error"] = error
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="ZKC node 写面契约（JSON）")
+    ap.add_argument("--mode", default="save",
+                    choices=["save", "decay", "interval", "reviewed", "archive",
+                             "embedding", "assembly", "audit", "purge"])
+    ap.add_argument("--node-id", dest="node_id", required=True)
+    ap.add_argument("--title", default=None)
+    ap.add_argument("--content", default=None)
+    ap.add_argument("--times", type=int, default=1)
+    ap.add_argument("--decay", type=float, default=None)
+    ap.add_argument("--interval-seconds", dest="interval_seconds", type=int, default=None)
+    ap.add_argument("--interval-source", dest="interval_source", default="replay")
+    ap.add_argument("--expect-version", dest="expect_version", type=int, default=None)
+    ap.add_argument("--column", default="embedding")
+    ap.add_argument("--lead", type=int, default=9)
+    ap.add_argument("--at", default="2026-05-01T00:00:00+00")
+    ap.add_argument("--scope", default="self_loop")
+    ap.add_argument("--node-ids", dest="node_ids", default="")
+    ap.add_argument("--ttl", type=int, default=None)
+    ap.add_argument("--operator", default="sweep")
+    ap.add_argument("--kind", default="purge")
+    ap.add_argument("--weight", type=float, default=1.0)
+    ap.add_argument("--at-deleted", dest="at_deleted", default="2026-06-02T00:00:00+00")
+    ap.add_argument("--reason", default=None)
+    args = ap.parse_args()
+
+    store = get_storage("pg")
+    node_id = UUID(args.node_id)
+    # 预检只用于节点写面 mode；embedding 缺节点 KeyError 由生产抛（pg.py:296），
+    # audit 的 node_id 刻意无 FK、purge 对缺节点静默 no-op（pg.py hard_delete 语义）。
+    if args.mode in ("save", "decay", "interval", "reviewed", "archive") \
+            and store.nodes.get(node_id) is None:
+        print(json.dumps(
+            {"error": f"ValueError: node {args.node_id} not found"},
+            ensure_ascii=False, indent=2))
+        return 1
+
+    if args.mode == "save":
+        node = store.nodes.get(node_id)
+        for _ in range(args.times):
+            node.title = args.title
+            node.content = args.content
+            node = store.nodes.save(node)  # OCC：version_seq 校验 + 历史快照（生产路径）
+        hist = store.nodes.history(node_id)
+        hist.sort(key=lambda n: n.version_seq)
+        out = {
+            "node_id": args.node_id,
+            "version_seq": node.version_seq,
+            "history": [{"version_seq": h.version_seq, "title": h.title} for h in hist],
+        }
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.mode == "decay":
+        err: str | None = None
+        try:
+            store.nodes.update_decay(node_id, args.decay, args.expect_version)
+        except ConcurrentModification as exc:
+            err = f"ConcurrentModification: {exc}"
+        out = _projection(store, node_id, "decay", err)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 1 if err else 0
+
+    if args.mode == "reviewed":
+        at = datetime.datetime.fromisoformat(args.at)
+        for _ in range(max(1, args.times)):
+            store.nodes.mark_reviewed(node_id, at)
+        print(json.dumps(_projection(store, node_id, "reviewed"),
+                         ensure_ascii=False, indent=2))
+        return 0
+
+    if args.mode == "archive":
+        at = datetime.datetime.fromisoformat(args.at)
+        for _ in range(max(1, args.times)):
+            store.nodes.archive(node_id, at)  # 二次调用：幂等守卫 no-op
+        print(json.dumps(_projection(store, node_id, "archive"),
+                         ensure_ascii=False, indent=2))
+        return 0
+
+    if args.mode == "embedding":
+        # 白名单/缺节点错误都交给生产 pg.py 抛（oracle 原语义），本 harness 只做字面包装。
+        # 生产签名收 list[float]，pg.py::_vec_to_sql 以 repr(float(x)) 拼文本（9.0/1.0/0.0）。
+        dim = 768 if args.column == "embedding" else 4096
+        vec = [float(args.lead), 1.0] + [0.0] * (dim - 2)
+        try:
+            store.nodes.set_embedding_column(node_id, args.column, vec)
+        except KeyError:
+            print(json.dumps(
+                {"error": f"KeyError: node not found: {args.node_id}"},
+                ensure_ascii=False, indent=2))
+            return 1
+        except ValueError as exc:
+            print(json.dumps(
+                {"error": f"ValueError: {exc}"},
+                ensure_ascii=False, indent=2))
+            return 1
+        print(json.dumps(_projection(store, node_id, "embedding"),
+                         ensure_ascii=False, indent=2))
+        return 0
+
+    def _counts() -> dict:
+        cur = store._conn.cursor()
+        out = {}
+        for t in ("context", "context_member", "transform", "node", "edge",
+                  "node_history", "node_deletion_audit"):
+            cur.execute(f"SELECT count(*) FROM public.{t}")
+            out[t] = int(cur.fetchone()[0])
+        return out
+
+    if args.mode == "assembly":
+        node_ids = [UUID(x) for x in args.node_ids.split(",") if x]
+        try:
+            ctx_id, tid = store.assemble_context(  # facade 方法（pg.py:1272）
+                args.scope, node_ids, args.title, args.weight)
+        except ValueError as exc:
+            print(json.dumps({"error": f"ValueError: {exc}"},
+                             ensure_ascii=False, indent=2))
+            return 1
+        before = _counts()
+        reverted = store.revert_assembly(tid)
+        out = {
+            "mode": "assembly",
+            "before": before,
+            "reverted": reverted,
+            "after": _counts(),
+        }
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.mode == "audit":
+        from zkc.repository.models import DeletionAudit
+        at = datetime.datetime.fromisoformat(args.at)
+        at_deleted = datetime.datetime.fromisoformat(args.at_deleted)
+        store.append_deletion_audit(DeletionAudit(
+            node_id=node_id, title=args.title, tombstoned_at=at,
+            event_kind=args.kind, deleted_at=at_deleted,
+            ttl_days=args.ttl, operator=args.operator, reason=args.reason or None,
+        ))
+        audits = store.list_deletion_audit(node_id)
+        out = {
+            "mode": "audit",
+            "node_id": args.node_id,
+            "audits": len(audits),
+            "kinds": [a.event_kind for a in audits],
+            "operators": [a.operator for a in audits],
+        }
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.mode == "purge":
+        store.purge_node(node_id)  # hard_delete：FK CASCADE 清关联表
+        out = {"mode": "purge", "node_id": args.node_id, **_counts()}
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    # interval（事实路径：快照 + tx_from bump + 严格 OCC）
+    err = None
+    try:
+        store.nodes.set_interval(
+            node_id,
+            datetime.timedelta(seconds=args.interval_seconds),
+            args.interval_source,
+            "replay case",
+            args.expect_version,
+        )
+    except ConcurrentModification as exc:
+        err = f"ConcurrentModification: {exc}"
+    out = _projection(store, node_id, "interval", err)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 1 if err else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

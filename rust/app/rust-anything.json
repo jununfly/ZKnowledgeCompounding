@@ -26,7 +26,8 @@
     "unit-mcp-query",
     "unit-mcp-rqlist",
     "unit-mcp-schedue",
-    "unit-mcp-resolve"
+    "unit-mcp-resolve",
+    "unit-node-save"
   ],
   "units": [
     {

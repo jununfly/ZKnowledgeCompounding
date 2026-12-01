@@ -1,0 +1,11 @@
+{
+  "mode": "audit",
+  "node_id": "00000000-0000-0000-0000-000000000001",
+  "audits": 1,
+  "kinds": [
+    "purge"
+  ],
+  "operators": [
+    "sweep"
+  ]
+}

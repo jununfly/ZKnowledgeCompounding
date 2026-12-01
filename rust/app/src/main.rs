@@ -1,4 +1,5 @@
 mod cli;
+mod db;
 mod mcp_stdio;
 mod original;
 mod units;

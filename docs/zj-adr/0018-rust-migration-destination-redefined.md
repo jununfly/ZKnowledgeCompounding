@@ -3,6 +3,8 @@
 日期：2026-11-29
 状态：已接受（zj 2026-11-29 拍板）
 
+> **2026-12-01 局部更新（ADR-0019）**：本 ADR「Data Storage 确定性 SQL 写面属于永久双运行时成本」的含义已被 [ADR-0019](0019-data-storage-rust-write-owner.md) 局部取代——访问写面默认 owner 转 Rust。本 ADR 其余口径（前门 + 回退 + oracle 不变式、domain 逻辑边界分类学、CLI `size` 待新 ADR、Q2=C Web 退迁移）继续有效。
+
 ## 决策摘要（现行权威）
 
 1. **Destination 为「Rust 前门 + Python domain 委托」**：`app replay` 以 100% / fallback 0%

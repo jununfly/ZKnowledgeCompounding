@@ -1,0 +1,9 @@
+{
+  "node_id": "00000000-0000-0000-0000-000000000001",
+  "mode": "decay",
+  "version_seq": 1,
+  "history_len": 1,
+  "decay_score": 0.95,
+  "interval_source": "auto",
+  "error": "ConcurrentModification: node 00000000-0000-0000-0000-000000000001 decay 更新版本冲突：期望 version_seq=99"
+}

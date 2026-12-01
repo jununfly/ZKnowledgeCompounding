@@ -1,0 +1,14 @@
+{
+  "node_id": "00000000-0000-0000-0000-000000000001",
+  "version_seq": 2,
+  "history": [
+    {
+      "version_seq": 1,
+      "title": "seed-1"
+    },
+    {
+      "version_seq": 2,
+      "title": "tk1 write"
+    }
+  ]
+}

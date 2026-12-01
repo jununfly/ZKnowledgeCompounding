@@ -1,0 +1,5 @@
+bin.name = "metrics-snapshot"
+args = ["unit-node-save", "embedding", '[{"node_id":"00000000-0000-0000-0000-000000000777","column":"embedding"}]']
+env.add.ZKC_PG_DSN = "postgresql://postgres:zkc@localhost:55433/zkc_metric_record"
+status.code = 1
+fs.sandbox = true

@@ -1,0 +1,22 @@
+{
+  "mode": "assembly",
+  "before": {
+    "context": 1,
+    "context_member": 2,
+    "transform": 2,
+    "node": 5,
+    "edge": 2,
+    "node_history": 0,
+    "node_deletion_audit": 0
+  },
+  "reverted": 1,
+  "after": {
+    "context": 0,
+    "context_member": 0,
+    "transform": 1,
+    "node": 5,
+    "edge": 2,
+    "node_history": 0,
+    "node_deletion_audit": 0
+  }
+}

@@ -33,6 +33,8 @@ pub const UNIT_COMMANDS: &[&str] = &[
     "unit-mcp-rqlist",
     "unit-mcp-schedue",
     "unit-mcp-resolve",
+    "unit-node-save",
+    "unit-node-orchestrate",
 ];
 
 fn rest() -> Arg {

@@ -34,3 +34,11 @@ data/r14_telemetry.jsonl
 # 运行时数据 + 一次性脚本/技能产物（非源码，不进 VCS；2026-11-14 巡检补）
 data/
 tmp/
+
+# dp-driven 过程态载体（§5.3 过程燃料，非 durable 语料；2026-12-01）
+docs/plans/dp-driven/**/dp_driven.sqlite
+docs/plans/dp-driven/**/dp_driven.sqlite.lock
+docs/plans/dp-driven/**/dp_driven.sqlite-*
+docs/plans/dp-driven/**/dp_driven.mmd
+docs/plans/dp-driven/**/dp_driven.html
+docs/plans/dp-driven/**/dp_driven.events.jsonl

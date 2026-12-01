@@ -13,7 +13,6 @@ use std::process::ExitCode;
 
 use serde_json::{Map, Value, json};
 use sqlx::Row;
-use sqlx::postgres::PgPoolOptions;
 
 /// Inputs mirror `zkc.repository.models.MetricInputs` (the storage-agnostic snapshot).
 struct MetricInputs {
@@ -40,11 +39,7 @@ impl MetricInputs {
 /// `src/zkc/repository/pg.py::load_metric_inputs`, with UUIDs cast to text so we
 /// only need sqlx's text decoding (no `uuid` feature) and results stay comparable.
 async fn load_pg_inputs(dsn: &str) -> Result<MetricInputs, String> {
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(dsn)
-        .await
-        .map_err(|e| format!("connect: {e}"))?;
+    let pool = crate::db::acquire(dsn).await?;
 
     let node_rows = sqlx::query(
         // decay_score is PG `real` (float32). psycopg decodes it to the exact
@@ -121,7 +116,6 @@ async fn load_pg_inputs(dsn: &str) -> Result<MetricInputs, String> {
         .map(|r| r.get::<String, _>(0))
         .collect();
 
-    pool.close().await;
     Ok(MetricInputs {
         nodes,
         edges,
@@ -269,22 +263,13 @@ pub fn dispatch(storage: &str, dsn: Option<&str>) -> Option<ExitCode> {
         }
         "pg" => {
             let dsn = dsn?; // no DSN → let original use its default backend
-            match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => match rt.block_on(load_pg_inputs(dsn)) {
-                    Ok(inp) => {
-                        println!("{}", report_json(&inp));
-                        Some(ExitCode::SUCCESS)
-                    }
-                    Err(e) => {
-                        eprintln!("metrics-snapshot (rust): {e}");
-                        Some(ExitCode::from(1))
-                    }
-                },
+            match crate::db::block_on(load_pg_inputs(dsn)) {
+                Ok(inp) => {
+                    println!("{}", report_json(&inp));
+                    Some(ExitCode::SUCCESS)
+                }
                 Err(e) => {
-                    eprintln!("metrics-snapshot (rust): runtime: {e}");
+                    eprintln!("metrics-snapshot (rust): {e}");
                     Some(ExitCode::from(1))
                 }
             }

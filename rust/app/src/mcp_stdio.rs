@@ -246,14 +246,9 @@ fn resources_read(uri: &str, dsn: Option<&str>) -> Outcome {
             "text": "handler 执行失败：RuntimeError: ZKC_PG_DSN not set"}]}));
     };
     let as_of = now_utc_iso();
-    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(rt) => rt,
-        Err(e) => return Outcome::Result(json!({"contents": [{"uri": uri, "mimeType": mime,
-            "text": format!("handler 执行失败：RuntimeError: {e}")}]})),
-    };
     // handler invoked with {"uri": uri} → scheduler_due reads no as_of → live now; items stable.
     let params = json!({"as_of": as_of, "limit": 50});
-    let payload: Value = match rt.block_on(crate::units::search_sql::run_due(dsn, &params)) {
+    let payload: Value = match crate::db::block_on(crate::units::search_sql::run_due(dsn, &params)) {
         Ok((items, due_count)) => json!({"as_of": as_of, "items": items, "due_count": due_count,
             "semantics": "注意力预算：该关注清单（decay 到期且需投入注意力）"}),
         Err(e) => Value::String(format!("handler 执行失败：ValueError: {e}")),
@@ -288,33 +283,28 @@ fn call_tool(name: &str, arguments: &Value, dsn: Option<&str>) -> Outcome {
     let Some(dsn) = dsn else {
         return Outcome::Result(tool_result("handler 执行失败：RuntimeError: ZKC_PG_DSN not set".into(), true));
     };
-    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(rt) => rt,
-        Err(e) => return Outcome::Result(tool_result(format!("handler 执行失败：RuntimeError: {e}"), true)),
-    };
     let result: Result<Value, String> = match name {
         "zkc_query" => {
             let scope = arguments.get("scope").and_then(Value::as_str).unwrap_or("public").to_string();
-            rt.block_on(crate::units::search_sql::run_mcp_query(dsn, arguments)).map(|items| {
+            crate::db::block_on(crate::units::search_sql::run_mcp_query(dsn, arguments)).map(|items| {
                 let count = items.len();
                 json!({"items": items, "count": count, "scope": scope, "degraded": false,
                        "privacy": "node.content / meta_claim.statement 不出现在响应体"})
             })
         }
-        "zkc_review_queue_list" => rt
-            .block_on(crate::units::search_sql::run_rqlist(dsn, arguments))
+        "zkc_review_queue_list" => crate::db::block_on(crate::units::search_sql::run_rqlist(dsn, arguments))
             .map(|items| {
                 let count = items.len();
                 json!({"items": items, "count": count, "include_resolved": false})
             }),
         "zkc_scheduler_due" => {
             let as_of = arguments.get("as_of").and_then(Value::as_str).unwrap_or("").to_string();
-            rt.block_on(crate::units::search_sql::run_due(dsn, arguments)).map(|(items, due_count)| {
+            crate::db::block_on(crate::units::search_sql::run_due(dsn, arguments)).map(|(items, due_count)| {
                 json!({"as_of": as_of, "items": items, "due_count": due_count,
                        "semantics": "注意力预算：该关注清单（decay 到期且需投入注意力）"})
             })
         }
-        "zkc_review_queue_resolve" => rt.block_on(crate::units::search_sql::resolve_raw(dsn, arguments)),
+        "zkc_review_queue_resolve" => crate::db::block_on(crate::units::search_sql::resolve_raw(dsn, arguments)),
         // zkc_capture: only the PRE-INGEST validations are deterministic (before any uuid4 node id /
         // now() / Ollama routing / DB write). The successful ingest path is a Q5+write boundary and is
         // NOT ported / not byte-reproducible; we reproduce exactly what raises before ingest.

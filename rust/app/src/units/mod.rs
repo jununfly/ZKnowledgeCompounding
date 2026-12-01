@@ -23,6 +23,8 @@ mod distill_parse;
 mod injection_detection;
 mod mcp_exposure;
 mod metrics_report;
+mod node_save;
+mod orchestrate;
 mod operator_guard;
 mod percentile;
 mod r14_judgment;
@@ -402,6 +404,22 @@ pub fn dispatch(command: &str, matches: &ArgMatches) -> Option<ExitCode> {
             };
             let dsn = std::env::var("ZKC_PG_DSN").ok();
             search_sql::run("resolve", &args, dsn.as_deref())
+        }
+        "unit-node-save" => {
+            let (name, _raw, args) = match unit_args(matches) {
+                Ok(parsed) => parsed,
+                Err(code) => return Some(code),
+            };
+            let dsn = std::env::var("ZKC_PG_DSN").ok();
+            node_save::run(&name, &args, dsn.as_deref())
+        }
+        "unit-node-orchestrate" => {
+            let (name, _raw, args) = match unit_args(matches) {
+                Ok(parsed) => parsed,
+                Err(code) => return Some(code),
+            };
+            let dsn = std::env::var("ZKC_PG_DSN").ok();
+            orchestrate::run(&name, &args, dsn.as_deref())
         }
         crate::cli::ROOT => {
             if sent_to_original("METRICS_SNAPSHOT") {
