@@ -124,7 +124,11 @@ pub(crate) async fn run_save(dsn: &str, p: &Value) -> Result<Value, String> {
 /// mirroring scripts/zkc_node_save.py --mode decay|interval driving pg.py:331 update_decay /
 /// pg.py:362 set_interval with strict version_seq OCC).
 pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process::ExitCode> {
-    if !matches!(name, "save" | "decay" | "interval" | "reviewed" | "archive" | "embedding") {
+    if !matches!(
+        name,
+        "save" | "decay" | "interval" | "reviewed" | "archive" | "embedding"
+            | "history" | "bytrack"
+    ) {
         return Some(crate::units::fail(format!("unknown node-save fn: {name}")));
     }
     let Some(dsn) = dsn else {
@@ -137,7 +141,10 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process
         "interval" => crate::db::block_on(run_interval(dsn, &params)),
         "reviewed" => crate::db::block_on(run_reviewed(dsn, &params)),
         "archive" => crate::db::block_on(run_archive(dsn, &params)),
-        _ => crate::db::block_on(run_embedding(dsn, &params)),
+        "embedding" => crate::db::block_on(run_embedding(dsn, &params)),
+        "history" => crate::db::block_on(run_history(dsn, &params)),
+        "bytrack" => crate::db::block_on(run_bytrack(dsn, &params)),
+        _ => unreachable!("dispatch matched above"),
     };
     match res {
         Ok(out) => {
@@ -447,6 +454,112 @@ async fn run_embedding(dsn: &str, p: &Value) -> Result<Value, NsErr> {
     let out = projection_tx(&mut tx, &node_id, "embedding").await?;
     tx.commit().await.map_err(|e| format!("commit: {e}"))?;
     Ok(out)
+}
+
+/// rA1 · bitemporal version-chain READ (pg.py:187 history): explicit column list
+/// UNION ALL current row, ORDER BY tx_from (recorded-literal). Missing node → empty
+/// chain (no error, pg.py semantics). Optional pre-saves go through the same
+/// snapshot+OCC transaction as run_save to grow the chain (resolve-then-list analogue).
+async fn run_history(dsn: &str, p: &Value) -> Result<Value, NsErr> {
+    let node_id = p.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let title = p.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+    let content = p.get("content").and_then(Value::as_str).map(str::to_string);
+    let times = p.get("times").and_then(Value::as_i64).unwrap_or(0).max(0);
+
+    let pool = crate::db::acquire(dsn).await?;
+    for _ in 0..times {
+        let mut tx = pool.begin().await.map_err(|e| NsErr::Plain(format!("history: {e}")))?;
+        let expect: i64 = sqlx::query_scalar(
+            "SELECT version_seq FROM public.node WHERE id = $1::uuid FOR UPDATE",
+        )
+        .bind(&node_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| NsErr::Plain(format!("history: {e}")))?;
+        sqlx::query(
+            "INSERT INTO public.node_history \
+                 (id, track, routing_confidence, title, content, valid_from, valid_to, \
+                  tx_from, decay_score, review_interval, last_reviewed_at, \
+                  attention_signal, created_at, embedding, archived_at, deleted_at, \
+                  baseline_interval, interval_source, tx_to, version_seq) \
+             SELECT id, track, routing_confidence, title, content, valid_from, valid_to, \
+                    tx_from, decay_score, review_interval, last_reviewed_at, \
+                    attention_signal, created_at, embedding, archived_at, deleted_at, \
+                    baseline_interval, interval_source, clock_timestamp(), version_seq \
+             FROM public.node WHERE id = $1::uuid",
+        )
+        .bind(&node_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| NsErr::Plain(format!("history: {e}")))?;
+        sqlx::query(
+            "UPDATE public.node SET title = $2, content = $3, \
+                  version_seq = version_seq + 1, tx_from = clock_timestamp() \
+             WHERE id = $1::uuid AND version_seq = $4",
+        )
+        .bind(&node_id)
+        .bind(&title)
+        .bind(&content)
+        .bind(expect)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| NsErr::Plain(format!("history: {e}")))?;
+        tx.commit().await.map_err(|e| NsErr::Plain(format!("history: {e}")))?;
+    }
+    // recorded-literal read (pg.py:196-204): the UNION's ORDER BY can only reference
+    // output columns, so tx_from joins the projection and ORDER BY 3 pins the temporal
+    // order; only version_seq/title are fetched (timestamps never cross stdout).
+    let rows = sqlx::query(
+        "SELECT version_seq, title, tx_from FROM public.node_history WHERE id = $1::uuid \
+         UNION ALL \
+         SELECT version_seq, title, tx_from FROM public.node WHERE id = $1::uuid \
+         ORDER BY 3",
+    )
+    .bind(&node_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("history: {e}")))?;
+    let versions: Vec<(i64, Option<String>)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.get::<i64, _>("version_seq"),
+                r.get::<Option<String>, _>("title"),
+            )
+        })
+        .collect();
+    let versions: Vec<Value> = versions
+        .into_iter()
+        .map(|(seq, title)| json!({ "version_seq": seq, "title": title }))
+        .collect();
+    Ok(json!({
+        "node_id": node_id,
+        "mode": "history",
+        "count": versions.len(),
+        "versions": versions,
+    }))
+}
+
+/// rA1 · list_by_track (pg.py:207): bare SELECT * WHERE track — Python defines no
+/// ORDER BY, so the stdout projection sorts ids on BOTH sides before comparing.
+async fn run_bytrack(dsn: &str, p: &Value) -> Result<Value, NsErr> {
+    let track = p.get("track").and_then(Value::as_str).unwrap_or("dynamic").to_string();
+    let pool = crate::db::acquire(dsn).await?;
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT id::text FROM public.node WHERE track = $1::track_kind",
+    )
+    .bind(&track)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("bytrack: {e}")))?;
+    let mut ids = rows;
+    ids.sort();
+    Ok(json!({
+        "mode": "bytrack",
+        "track": track,
+        "count": ids.len(),
+        "ids": ids,
+    }))
 }
 
 /// Error carrying the pre-rollback projection so run() can print the harness-shaped

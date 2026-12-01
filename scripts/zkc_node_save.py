@@ -34,6 +34,13 @@ modes:
   purge --node-id U
           pg.py:1371 purge_node → hard_delete：DELETE node，FK CASCADE 清关联表；
           投影 nodes/edges/history/members 余量（tk4）。
+  history --node-id U [--times N] [--title T]
+          pg.py:187 history 双时态版本链读（读路径收敛 rA1）：可选先 save N 次（生产
+          写路径造链），随后 history() 读——投影按返回序（ORDER BY tx_from）列
+          version_seq/title；时间戳不穿契约。缺节点 → 空链（pg.py 无错误）。
+  bytrack --track dynamic|static
+          pg.py:207 list_by_track 读（rA1）：投影按 id 排序（Python 侧无 ORDER BY，
+          结果序未定义，两侧投影统一排序后比较）。
 
 投影契约：{"node_id", "mode", "version_seq", "history_len", …}
   - decay: 另含 decay_score / interval_source（读回，验证列被写）
@@ -77,11 +84,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="ZKC node 写面契约（JSON）")
     ap.add_argument("--mode", default="save",
                     choices=["save", "decay", "interval", "reviewed", "archive",
-                             "embedding", "assembly", "audit", "purge"])
+                             "embedding", "assembly", "audit", "purge",
+                             "history", "bytrack"])
     ap.add_argument("--node-id", dest="node_id", required=True)
     ap.add_argument("--title", default=None)
     ap.add_argument("--content", default=None)
-    ap.add_argument("--times", type=int, default=1)
+    ap.add_argument("--times", type=int, default=None)
     ap.add_argument("--decay", type=float, default=None)
     ap.add_argument("--interval-seconds", dest="interval_seconds", type=int, default=None)
     ap.add_argument("--interval-source", dest="interval_source", default="replay")
@@ -95,6 +103,7 @@ def main() -> int:
     ap.add_argument("--operator", default="sweep")
     ap.add_argument("--kind", default="purge")
     ap.add_argument("--weight", type=float, default=1.0)
+    ap.add_argument("--track", default="dynamic")
     ap.add_argument("--at-deleted", dest="at_deleted", default="2026-06-02T00:00:00+00")
     ap.add_argument("--reason", default=None)
     args = ap.parse_args()
@@ -112,7 +121,7 @@ def main() -> int:
 
     if args.mode == "save":
         node = store.nodes.get(node_id)
-        for _ in range(args.times):
+        for _ in range(args.times if args.times is not None else 1):
             node.title = args.title
             node.content = args.content
             node = store.nodes.save(node)  # OCC：version_seq 校验 + 历史快照（生产路径）
@@ -225,6 +234,36 @@ def main() -> int:
     if args.mode == "purge":
         store.purge_node(node_id)  # hard_delete：FK CASCADE 清关联表
         out = {"mode": "purge", "node_id": args.node_id, **_counts()}
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.mode == "history":
+        # 可选先走生产写路径造链（resolve-then-list 组合同款），再读双时态版本链。
+        for _ in range(max(0, args.times or 0)):
+            node = store.nodes.get(node_id)
+            node.title = args.title
+            node.content = args.content
+            store.nodes.save(node)
+        versions = store.nodes.history(node_id)  # 缺节点 → 空链（pg.py 无错误）
+        out = {
+            "node_id": args.node_id,
+            "mode": "history",
+            "count": len(versions),
+            "versions": [
+                {"version_seq": v.version_seq, "title": v.title} for v in versions
+            ],
+        }
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.mode == "bytrack":
+        rows = store.nodes.list_by_track(args.track)
+        out = {
+            "mode": "bytrack",
+            "track": args.track,
+            "count": len(rows),
+            "ids": sorted(str(r.id) for r in rows),
+        }
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
 

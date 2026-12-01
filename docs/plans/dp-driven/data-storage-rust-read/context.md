@@ -1,0 +1,11 @@
+# Data Storage 读路径收敛 Rust（ADR-0019 A 项）
+
+写面已收口（tk0–tk4，2026-12-01）；本载体跟踪读接口逐点 A-path 收口：
+history/list_by_track → load_schedulable → contexts 读 → misc 小读面。
+每片门：app-replay 100 percent / fallback 0 percent，收口后 Python 读实现转 oracle。
+
+## rA1 完成（2026-12-01）· history + list_by_track
+- harness 增 mode history（可选先 save N 次造链，resolve-then-list 组合）/ bytrack。
+- Rust node_save.rs 增 history/bytrack：recorded-literal 显式列清单 UNION ALL ORDER BY tx_from（UNION 的 ORDER BY 只能用输出列 ⇒ tx_from 入投影 + ORDER BY 3，stdout 只取 version_seq/title）；list_by_track Python 无 ORDER BY ⇒ 两侧投影统一按 id 排序。
+- 缺节点 history → 空链（pg.py 无错误语义锁定）。
+- 验证：app replay 216→219/219、fallback 0%；make test 671 OK。

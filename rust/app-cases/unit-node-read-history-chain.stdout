@@ -1,0 +1,19 @@
+{
+  "node_id": "00000000-0000-0000-0000-000000000001",
+  "mode": "history",
+  "count": 3,
+  "versions": [
+    {
+      "version_seq": 1,
+      "title": "seed-1"
+    },
+    {
+      "version_seq": 2,
+      "title": "rA1 write"
+    },
+    {
+      "version_seq": 3,
+      "title": "rA1 write"
+    }
+  ]
+}
