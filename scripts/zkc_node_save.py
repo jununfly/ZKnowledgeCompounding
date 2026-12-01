@@ -41,6 +41,11 @@ modes:
   bytrack --track dynamic|static
           pg.py:207 list_by_track 读（rA1）：投影按 id 排序（Python 侧无 ORDER BY，
           结果序未定义，两侧投影统一排序后比较）。
+  schedulable
+          pg.py:1176 load_schedulable 复合读（rA2）：captured（meta_claim/modeling_artifact
+          EXISTS）、conn_count、self_loop/higher_dim context 计数、interval/baseline 天数
+          （EXTRACT(epoch)/86400 对齐 timedelta.total_seconds()/86400）。无 ORDER BY ⇒
+          两侧投影统一按 id 排序。decay_score 走 ::text 往返（real 精度坑）。
 
 投影契约：{"node_id", "mode", "version_seq", "history_len", …}
   - decay: 另含 decay_score / interval_source（读回，验证列被写）
@@ -85,7 +90,7 @@ def main() -> int:
     ap.add_argument("--mode", default="save",
                     choices=["save", "decay", "interval", "reviewed", "archive",
                              "embedding", "assembly", "audit", "purge",
-                             "history", "bytrack"])
+                             "history", "bytrack", "schedulable"])
     ap.add_argument("--node-id", dest="node_id", required=True)
     ap.add_argument("--title", default=None)
     ap.add_argument("--content", default=None)
@@ -263,6 +268,32 @@ def main() -> int:
             "track": args.track,
             "count": len(rows),
             "ids": sorted(str(r.id) for r in rows),
+        }
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.mode == "schedulable":
+        rows = store.load_schedulable()  # facade 方法（pg.py:1176）
+        out = {
+            "mode": "schedulable",
+            "count": len(rows),
+            "items": [
+                {
+                    "id": str(r.id),
+                    "track": r.track,
+                    "title": r.title,
+                    "captured": r.captured,
+                    "conn_count": r.conn_count,
+                    "self_loop_count": r.self_loop_count,
+                    "higher_dim_count": r.higher_dim_count,
+                    "interval_days": r.interval_days,
+                    "baseline_days": r.baseline_days,
+                    "interval_source": r.source,
+                    "archived": r.archived,
+                    "decay_score": r.decay_score,
+                }
+                for r in sorted(rows, key=lambda x: str(x.id))
+            ],
         }
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0

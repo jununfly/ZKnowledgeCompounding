@@ -9,3 +9,8 @@ history/list_by_track → load_schedulable → contexts 读 → misc 小读面�
 - Rust node_save.rs 增 history/bytrack：recorded-literal 显式列清单 UNION ALL ORDER BY tx_from（UNION 的 ORDER BY 只能用输出列 ⇒ tx_from 入投影 + ORDER BY 3，stdout 只取 version_seq/title）；list_by_track Python 无 ORDER BY ⇒ 两侧投影统一按 id 排序。
 - 缺节点 history → 空链（pg.py 无错误语义锁定）。
 - 验证：app replay 216→219/219、fallback 0%；make test 671 OK。
+
+## rA2 完成（2026-12-01）· load_schedulable
+- harness 增 mode schedulable；Rust node_save.rs 增 schedulable（recorded-literal 复合查询）。
+- 语义对齐：EXTRACT(epoch)::float8/86400 对齐 timedelta.total_seconds()/86400；无 ORDER BY ⇒ 两侧按 id 排序；decay ::text 往返；captured 双 EXISTS 原样。
+- 验证：app replay 219→220/220、fallback 0%；make test 671 OK。

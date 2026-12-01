@@ -127,7 +127,7 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process
     if !matches!(
         name,
         "save" | "decay" | "interval" | "reviewed" | "archive" | "embedding"
-            | "history" | "bytrack"
+            | "history" | "bytrack" | "schedulable"
     ) {
         return Some(crate::units::fail(format!("unknown node-save fn: {name}")));
     }
@@ -144,6 +144,7 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process
         "embedding" => crate::db::block_on(run_embedding(dsn, &params)),
         "history" => crate::db::block_on(run_history(dsn, &params)),
         "bytrack" => crate::db::block_on(run_bytrack(dsn, &params)),
+        "schedulable" => crate::db::block_on(run_schedulable(dsn, &params)),
         _ => unreachable!("dispatch matched above"),
     };
     match res {
@@ -559,6 +560,70 @@ async fn run_bytrack(dsn: &str, p: &Value) -> Result<Value, NsErr> {
         "track": track,
         "count": ids.len(),
         "ids": ids,
+    }))
+}
+
+/// rA2 · load_schedulable (pg.py:1176-1221, recorded-literal composed query):
+/// captured via the two EXISTS probes, per-side edge/context counts, interval days via
+/// EXTRACT(epoch)/86400 (mirrors psycopg timedelta.total_seconds()/86400). No ORDER BY
+/// in pg.py ⇒ both sides sort by id. decay_score goes through ::text (real-precision).
+async fn run_schedulable(dsn: &str, _p: &Value) -> Result<Value, NsErr> {
+    let pool = crate::db::acquire(dsn).await?;
+    let rows = sqlx::query(
+        "SELECT n.id::text AS id, n.track::text AS track, n.title, \
+                ( EXISTS(SELECT 1 FROM public.meta_claim m \
+                           WHERE m.evidence_refs @> ARRAY[n.id] LIMIT 1) \
+                  OR EXISTS(SELECT 1 FROM public.modeling_artifact a \
+                              WHERE a.evidence_refs @> ARRAY[n.id] LIMIT 1) \
+                ) AS captured, \
+                (SELECT count(*) FROM public.edge e WHERE e.src = n.id OR e.dst = n.id) AS conn_count, \
+                (SELECT count(*) FROM public.context_member cm \
+                   JOIN public.context c ON c.id = cm.context_id \
+                   WHERE cm.node_id = n.id AND c.scope = 'self_loop') AS self_loop_count, \
+                (SELECT count(*) FROM public.context_member cm \
+                   JOIN public.context c ON c.id = cm.context_id \
+                   WHERE cm.node_id = n.id AND c.scope = 'higher_dim') AS higher_dim_count, \
+                EXTRACT(EPOCH FROM n.review_interval)::float8 / 86400.0 AS interval_days, \
+                EXTRACT(EPOCH FROM n.baseline_interval)::float8 / 86400.0 AS baseline_days, \
+                n.interval_source, \
+                (n.archived_at IS NOT NULL) AS archived, \
+                COALESCE(n.decay_score, 0)::text AS decay_score \
+         FROM public.node n \
+         WHERE n.track = 'dynamic' AND n.archived_at IS NULL AND n.deleted_at IS NULL",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("schedulable: {e}")))?;
+    let mut items: Vec<(String, Value)> = rows
+        .iter()
+        .map(|r| {
+            let id: String = r.get("id");
+            let item = json!({
+                "id": id,
+                "track": r.get::<String, _>("track"),
+                "title": r.get::<Option<String>, _>("title"),
+                "captured": r.get::<bool, _>("captured"),
+                "conn_count": r.get::<i64, _>("conn_count"),
+                "self_loop_count": r.get::<i64, _>("self_loop_count"),
+                "higher_dim_count": r.get::<i64, _>("higher_dim_count"),
+                "interval_days": r.get::<Option<f64>, _>("interval_days"),
+                "baseline_days": r.get::<Option<f64>, _>("baseline_days"),
+                "interval_source": r.get::<Option<String>, _>("interval_source"),
+                "archived": r.get::<bool, _>("archived"),
+                "decay_score": r
+                    .get::<String, _>("decay_score")
+                    .parse::<f64>()
+                    .unwrap_or(0.0),
+            });
+            (id, item)
+        })
+        .collect();
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    let items: Vec<Value> = items.into_iter().map(|(_, v)| v).collect();
+    Ok(json!({
+        "mode": "schedulable",
+        "count": items.len(),
+        "items": items,
     }))
 }
 

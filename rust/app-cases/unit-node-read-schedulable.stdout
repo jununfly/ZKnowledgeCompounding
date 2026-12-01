@@ -1,0 +1,48 @@
+{
+  "mode": "schedulable",
+  "count": 3,
+  "items": [
+    {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "track": "dynamic",
+      "title": "seed-1",
+      "captured": true,
+      "conn_count": 1,
+      "self_loop_count": 0,
+      "higher_dim_count": 0,
+      "interval_days": 1.0,
+      "baseline_days": null,
+      "interval_source": "auto",
+      "archived": false,
+      "decay_score": 0.95
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000002",
+      "track": "dynamic",
+      "title": "seed-2",
+      "captured": true,
+      "conn_count": 2,
+      "self_loop_count": 0,
+      "higher_dim_count": 0,
+      "interval_days": 2.0,
+      "baseline_days": null,
+      "interval_source": "auto",
+      "archived": false,
+      "decay_score": 0.5
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000004",
+      "track": "dynamic",
+      "title": "seed-4",
+      "captured": false,
+      "conn_count": 0,
+      "self_loop_count": 0,
+      "higher_dim_count": 0,
+      "interval_days": 4.0,
+      "baseline_days": null,
+      "interval_source": "auto",
+      "archived": false,
+      "decay_score": 0.95
+    }
+  ]
+}
