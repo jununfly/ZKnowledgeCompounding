@@ -40,6 +40,7 @@ status: accepted
 - **sA2 routing merge**：`unit-routing`（TF-IDF 信号 B）已收口；本片只补「信号 A decision dict × 信号 B × gate 阈值」的 merge 三分支（track 落定/vague 弃权/unrouted），decision dict 为入参。
   **✅ 已收口（2026-12-01）**：harness `zkc_routing.py --mode merge`（`CannedClient`+`CannedLexical` 注入生产 `routing.route_text`，provider 出参化，零生产源码改动）+ Rust `unit-routing-domain::merge`（纯函数，复刻 `route_text:302-380` 全分支树——health 自动降级/离线词法兜底/在线弃权-LLM/dual-agree 提交/弃权-不一致/单信号 llm-only；confidence 仅 select/min 无算术重组）；独立 front-door `unit-routing-domain`（不扩 `unit-routing`，避免 kill switch 误路由 merge 到 spike-15 tfidf 别名）。**无 DSN 门**（route_text 纯，回退仅 kill switch → `fallback 0%` 恒成立）。3 case（dual-agree / abstain-llm / offline-lexical-via-health）+ `RUST_ANYTHING_UNIT_ROUTING_DOMAIN` 回退字节等价；`app replay` 228→**231/231、fallback 0%**、`make test` 671 OK。abstain-disagree / abstain-offline / llm-only 分支由 Rust 代码逐条对齐 `route_text` 行号锁定，未单列录制 case（同 sA1 dim-mismatch 留后续 fuzz 补面口径）。
 - **sA3 ingest_with_routing**：组合 sA1/sA2 输入形态 + 固定 `valid_from` + canned embedding，产出 = node 落库（版本链写面已收口）+ review_queue classify 入队；契约投影用既有「写后读」组合模式（effects + stdout 双证）。
+  **✅ 已收口（2026-12-01）**：harness `zkc_ingest.py --mode ingest`（复用 sA2 的 `CannedClient`+`CannedLexical` 注入生产 `ingest.ingest_with_routing`，`valid_from` 固定字面 + canned embedding，零生产源码改动）+ Rust `unit-ingest-domain::ingest`（**复用 `routing_domain::run_merge` 产 RoutingResult**，再复刻 ingest 的两处写副作用：fresh-node INSERT（`pg.py:112-137` 的 INSERT 分支——**非** tk1 已迁的 UPDATE 分支）与仅 VAGUE 时的 `review_queue` 'classify' 入队（`pg.py:875-888`）；`routing_confidence = llm_conf` 且 VAGUE→NULL，按 `ingest.py:135` 非 `confidence`）。本片是 ADR-0021 三片中**唯一带 DB 写副作用**的 domain 片：新行 `gen_random_uuid()` id 不穿契约——fresh node 由 `dump.sh` 加 `@@ingest@@` title sentinel 谓词排除出 effects（title 非 dump 列 → 231 既有 `.effects` 逐字节不变，Human 拍板方案 A），确定列（track/routing_confidence/decay/version_seq/content/embedding_present + `valid_from = 字面::timestamptz` bool）与 classify 入队（open_count/action/reason）走 stdout 写后读投影；`real`→`::float8`、`track_kind`→`::text` 对齐两侧。3 case（commit-static / commit-dynamic[768d 向量] / vague-enqueue）+ `RUST_ANYTHING_UNIT_INGEST_DOMAIN` 与 DSN-missing 回退字节等价；`app replay` 231→**234/234、fallback 0%**、`make test` 671 OK。abstain-disagree / llm-only 等 merge 分支的 ingest 后果由 `run_merge` 复用承自 sA2，未单列录制 case（同 sA1/sA2 留后续 fuzz 补面口径）。
 - 每片完成后：`ta-data-storage.md`/`ta-data-flow.md` 对应条目回填，三片全收口后可另立 ADR 把 domain 胶合层 Destination 正式转 Rust（届时才触及 ADR-0018 §一「工具编码」行）。
 
 ## 四、技术损益
@@ -52,7 +53,7 @@ status: accepted
 
 ## 五、诚实边界（本 ADR 不冒充的事）
 
-- 本 ADR 是**方案与可行性判定**，不是 domain 迁移完成声明；收口进度以 §三 各片 ✅ 为准（截至 2026-12-01：sA1/sA2 已 `app replay` 收口，sA3 待实施）。即便 sA1–sA3 全绿，也只证「给定 provider 输出两侧胶合等价」，**不等于** domain Destination 转 Rust——转 owner 仍须三片全收口后另立 ADR。
+- 本 ADR 是**方案与可行性判定**，不是 domain 迁移完成声明；收口进度以 §三 各片 ✅ 为准（截至 2026-12-01：**sA1/sA2/sA3 三片均已 `app replay` 收口**）。三片全绿只证「给定 provider 输出两侧胶合等价」，**不等于** domain Destination 转 Rust——转 owner 仍须**另立 ADR**（本 ADR §四 的「另立 ADR」条件自此具备，但尚未发生）。
 - 不主张「Rust 与 Python 对真模型输入等价」——该命题无定义；主张的是「给定同一 provider 输出，两侧胶合逐字节等价」。
 - provider 层（含 `zkc_capture` success path 的 `not-ported` 现状）不在本方案移植范围。
 - 与 ADR-0018 的关系：本 ADR 兑现其 §决策摘要 4 为 domain 翻案预留的前置——「须先有可固化录制缝的技术方案」；前置自此**成立**，但翻案仍需逐片证据 + 新 ADR。

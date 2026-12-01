@@ -20,6 +20,7 @@ mod artifact_shaping;
 mod capture_profile;
 mod cross_source;
 mod distill_parse;
+mod ingest_domain;
 mod injection_detection;
 mod mcp_exposure;
 mod metrics_report;
@@ -518,6 +519,21 @@ pub fn dispatch(command: &str, matches: &ArgMatches) -> Option<ExitCode> {
                 return Some(harness_fallback("scripts/zkc_routing.py", &name, &args));
             }
             routing_domain::run(&name, &args, None)
+        }
+        // sA3 (ADR-0021): ingest_with_routing full chain — composition of the sA2 merge with the
+        // fresh-node INSERT + conditional review_queue 'classify' enqueue. Has a DB write side
+        // effect, so it follows the node-save shape: DSN-missing OR kill switch ⇒ harness
+        // fallback (zkc_ingest.py drives the production oracle); otherwise the Rust A-path runs.
+        "unit-ingest-domain" => {
+            let (name, _raw, args) = match unit_args(matches) {
+                Ok(parsed) => parsed,
+                Err(code) => return Some(code),
+            };
+            let dsn = std::env::var("ZKC_PG_DSN").ok();
+            if sent_to_original("INGEST_DOMAIN") || dsn.is_none() {
+                return Some(harness_fallback("scripts/zkc_ingest.py", &name, &args));
+            }
+            ingest_domain::run(&name, &args, dsn.as_deref())
         }
         crate::cli::ROOT => {
             if sent_to_original("METRICS_SNAPSHOT") {

@@ -1,0 +1,27 @@
+{
+  "result": {
+    "track": "dynamic",
+    "confidence": 0.8,
+    "llm_track": "dynamic",
+    "llm_conf": 0.85,
+    "lexical_track": "dynamic",
+    "lexical_conf": 0.8,
+    "source": "dual-agree",
+    "aborted": null
+  },
+  "node": {
+    "track": "dynamic",
+    "routing_confidence": 0.8500000238418579,
+    "decay_score": 0.0,
+    "version_seq": 1,
+    "title": "@@ingest@@dynamic",
+    "content": "body d",
+    "embedding_present": true,
+    "valid_from_matches": true
+  },
+  "queued": {
+    "open_count": 0,
+    "action": null,
+    "reason": null
+  }
+}

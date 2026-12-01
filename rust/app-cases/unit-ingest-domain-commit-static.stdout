@@ -1,0 +1,27 @@
+{
+  "result": {
+    "track": "static",
+    "confidence": 0.7,
+    "llm_track": "static",
+    "llm_conf": 0.9,
+    "lexical_track": "static",
+    "lexical_conf": 0.7,
+    "source": "dual-agree",
+    "aborted": null
+  },
+  "node": {
+    "track": "static",
+    "routing_confidence": 0.8999999761581421,
+    "decay_score": 0.0,
+    "version_seq": 1,
+    "title": "@@ingest@@static",
+    "content": null,
+    "embedding_present": false,
+    "valid_from_matches": true
+  },
+  "queued": {
+    "open_count": 0,
+    "action": null,
+    "reason": null
+  }
+}

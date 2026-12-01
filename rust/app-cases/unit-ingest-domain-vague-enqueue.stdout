@@ -1,0 +1,27 @@
+{
+  "result": {
+    "track": "unrouted",
+    "confidence": 0.3,
+    "llm_track": "vague",
+    "llm_conf": 0.3,
+    "lexical_track": "static",
+    "lexical_conf": 0.7,
+    "source": "abstain-llm",
+    "aborted": "llm-low-confidence-or-vague"
+  },
+  "node": {
+    "track": "unrouted",
+    "routing_confidence": null,
+    "decay_score": 0.0,
+    "version_seq": 1,
+    "title": "@@ingest@@vague",
+    "content": null,
+    "embedding_present": false,
+    "valid_from_matches": true
+  },
+  "queued": {
+    "open_count": 1,
+    "action": "classify",
+    "reason": "llm-low-confidence-or-vague"
+  }
+}
