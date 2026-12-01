@@ -1,3 +1,8 @@
+# Data Storage 写面 Rust owner 化（ADR-0019）· DP 逐字决策归档
+
+> 来源：dp-driven 载体 `docs/plans/dp-driven/data-storage-rust/`（2026-12-01 closeout 后物理删除）。
+> 一次性取证归档（evidence），不作 proof/产品语义来源；语义结论权威 = ADR-0019 + `docs/architecture/ta-data-storage.md`。
+
 # Data Storage 写面 Rust owner 化 — 过程态载体
 
 来源：ADR-0019（accepted，2026-12-01）。Destination 已定，代码未迁；本载体跟踪逐片 cutover。
