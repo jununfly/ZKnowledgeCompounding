@@ -19,3 +19,8 @@ history/list_by_track → load_schedulable → contexts 读 → misc 小读面�
 - orchestrate.rs 重构：assemble 助手抽出（assembly/ctx 读共用）；增 ctx-members/ctx-for-node 两读 fn。
 - 语义：两读 pg.py 均无 ORDER BY ⇒ 两侧投影排序（members 按 id、contexts 按 (scope,title)）；随机 id/produced_by 不穿契约；scope 先验复用 assembly 语义。
 - 验证：app replay 220→222/222、fallback 0%；make test 671 OK。
+
+## rA4 完成（2026-12-01）· misc 小读面
+- harness + Rust 增 mode misc-reads（复合契约）：tombstone（版本链事务）→ list_tombstones_before；count_nodes_created_since；citation_counts（键排序）；node_citation_count；append+list 审计；last_purge_at→has_purge bool；discover_higher_dim（列白名单、ORDER BY distance LIMIT k、sim ::text→f64 往返）。
+- 注意：错误面（column blob）在 harness 序列里发生于 tombstone/audit 之后（pg.py discover 入口校验），Rust 侧白名单前置——两侧 effects 相同因 dump.sh 不含 deleted_at/audit 行；录制口径下等价，生产调用序由调用方决定。
+- 验证：app replay 222→224/224、fallback 0%；make test 671 OK。

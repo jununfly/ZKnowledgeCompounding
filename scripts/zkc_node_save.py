@@ -91,7 +91,7 @@ def main() -> int:
                     choices=["save", "decay", "interval", "reviewed", "archive",
                              "embedding", "assembly", "audit", "purge",
                              "history", "bytrack", "schedulable",
-                             "ctx-members", "ctx-for-node"])
+                             "ctx-members", "ctx-for-node", "misc-reads"])
     ap.add_argument("--node-id", dest="node_id", required=True)
     ap.add_argument("--title", default=None)
     ap.add_argument("--content", default=None)
@@ -110,6 +110,8 @@ def main() -> int:
     ap.add_argument("--kind", default="purge")
     ap.add_argument("--weight", type=float, default=1.0)
     ap.add_argument("--track", default="dynamic")
+    ap.add_argument("--k", type=int, default=3)
+    ap.add_argument("--cutoff", default="2026-12-01T00:00:00+00")
     ap.add_argument("--at-deleted", dest="at_deleted", default="2026-06-02T00:00:00+00")
     ap.add_argument("--reason", default=None)
     args = ap.parse_args()
@@ -334,6 +336,47 @@ def main() -> int:
                 ),
                 key=lambda d: (d["scope"], d["title"] or ""),
             ),
+        }
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.mode == "misc-reads":
+        # rA4 复合读面（pg.py 生产语义直驱）：tombstone 造态（走完整版本链 save 路径）
+        # → list_tombstones_before；count_nodes_created_since；citation_counts（键排序）；
+        # node_citation_count；append+list 审计；last_purge_at（时间戳只透 bool 存在性）；
+        # discover_higher_dim（sim 经 psycopg real→float 往返）。列名非法 → ValueError。
+        from zkc.repository.models import DeletionAudit
+        at = datetime.datetime.fromisoformat(args.at)
+        store.nodes.tombstone(node_id, at)  # 幂等；版本链路径（save 复刻）
+        tombs = store.nodes.list_tombstones_before(
+            datetime.datetime.fromisoformat(args.cutoff))
+        cc = store.citation_counts()
+        audit_at = datetime.datetime.fromisoformat(args.at_deleted)
+        store.append_deletion_audit(DeletionAudit(
+            node_id=node_id, title=args.title, tombstoned_at=at,
+            event_kind="purge", deleted_at=audit_at,
+            ttl_days=args.ttl, operator=args.operator, reason=args.reason or None))
+        audits = store.list_deletion_audit(node_id)
+        last_purge = store.last_purge_at()
+        try:
+            near = store.discover_higher_dim(node_id, args.k, args.column)
+        except ValueError as exc:
+            print(json.dumps({"error": f"ValueError: {exc}"},
+                             ensure_ascii=False, indent=2))
+            return 1
+        out = {
+            "mode": "misc-reads",
+            "tombstones": sorted(str(t.id) for t in tombs),
+            "created_since": store.nodes.count_nodes_created_since(
+                datetime.datetime.fromisoformat("2026-01-01T00:00:00+00")),
+            "citation_counts": {str(k): v for k, v in sorted(cc.items(), key=lambda x: str(x[0]))},
+            "node_citations": store.node_citation_count(node_id),
+            "audit_count": len(audits),
+            "has_purge": last_purge is not None,
+            "neighbors": [
+                {"id": str(r["id"]), "title": r["title"], "sim": r["sim"]}
+                for r in near  # ORDER BY distance 即返回序
+            ],
         }
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0

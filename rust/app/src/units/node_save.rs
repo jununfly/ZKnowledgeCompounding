@@ -127,7 +127,7 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process
     if !matches!(
         name,
         "save" | "decay" | "interval" | "reviewed" | "archive" | "embedding"
-            | "history" | "bytrack" | "schedulable"
+            | "history" | "bytrack" | "schedulable" | "misc-reads"
     ) {
         return Some(crate::units::fail(format!("unknown node-save fn: {name}")));
     }
@@ -145,6 +145,7 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process
         "history" => crate::db::block_on(run_history(dsn, &params)),
         "bytrack" => crate::db::block_on(run_bytrack(dsn, &params)),
         "schedulable" => crate::db::block_on(run_schedulable(dsn, &params)),
+        "misc-reads" => crate::db::block_on(run_misc_reads(dsn, &params)),
         _ => unreachable!("dispatch matched above"),
     };
     match res {
@@ -624,6 +625,198 @@ async fn run_schedulable(dsn: &str, _p: &Value) -> Result<Value, NsErr> {
         "mode": "schedulable",
         "count": items.len(),
         "items": items,
+    }))
+}
+
+/// rA4 · composite misc read slice: tombstone (full version chain, pg.py:460 — state-
+/// equivalent reduced UPDATE like run_save), list_tombstones_before (:477),
+/// count_nodes_created_since (:322), citation_counts (:1325, keys sorted),
+/// node_citation_count (:1355), append+list audit (:1334/:1376 — audit_count only),
+/// last_purge_at (:1363 → has_purge bool; timestamps never cross stdout),
+/// discover_higher_dim (:1299, whitelist + ORDER BY distance LIMIT k; sim ::text→f64).
+async fn run_misc_reads(dsn: &str, p: &Value) -> Result<Value, NsErr> {
+    let node_id = p.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let at = p.get("at").and_then(Value::as_str).unwrap_or("2026-05-01T00:00:00+00");
+    let audit_at = p
+        .get("at_deleted")
+        .and_then(Value::as_str)
+        .unwrap_or("2026-06-02T00:00:00+00");
+    let cutoff = p
+        .get("cutoff")
+        .and_then(Value::as_str)
+        .unwrap_or("2026-12-01T00:00:00+00");
+    let title = p.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+    let ttl = p.get("ttl").and_then(Value::as_i64);
+    let operator = p.get("operator").and_then(Value::as_str).unwrap_or("sweep").to_string();
+    let reason = p.get("reason").and_then(Value::as_str).map(str::to_string);
+    let k = p.get("k").and_then(Value::as_i64).unwrap_or(3);
+    let column = p
+        .get("column")
+        .and_then(Value::as_str)
+        .unwrap_or("embedding_4096")
+        .to_string();
+    if column != "embedding" && column != "embedding_4096" {
+        return Err(NsErr::Plain(format!(
+            "ValueError: invalid embedding column: '{column}'"
+        )));
+    }
+
+    let pool = crate::db::acquire(dsn).await?;
+    // tombstone (pg.py:460-467): no-op when missing or already tombstoned; else version
+    // chain (snapshot + full-column save update ⇒ reduced state-equivalent UPDATE).
+    {
+        let mut tx = pool.begin().await.map_err(|e| NsErr::Plain(format!("begin: {e}")))?;
+        let locked: Option<i64> = sqlx::query_scalar(
+            "SELECT version_seq FROM public.node \
+             WHERE id = $1::uuid AND deleted_at IS NULL FOR UPDATE",
+        )
+        .bind(&node_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| NsErr::Plain(format!("tomb-lock: {e}")))?;
+        if let Some(expect) = locked {
+            sqlx::query(
+                "INSERT INTO public.node_history \
+                     (id, track, routing_confidence, title, content, valid_from, valid_to, \
+                      tx_from, decay_score, review_interval, last_reviewed_at, \
+                      attention_signal, created_at, embedding, archived_at, deleted_at, \
+                      baseline_interval, interval_source, tx_to, version_seq) \
+                 SELECT id, track, routing_confidence, title, content, valid_from, valid_to, \
+                        tx_from, decay_score, review_interval, last_reviewed_at, \
+                        attention_signal, created_at, embedding, archived_at, deleted_at, \
+                        baseline_interval, interval_source, clock_timestamp(), version_seq \
+                 FROM public.node WHERE id = $1::uuid",
+            )
+            .bind(&node_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| NsErr::Plain(format!("tomb-snapshot: {e}")))?;
+            sqlx::query(
+                "UPDATE public.node SET deleted_at = $2::timestamptz, \
+                     version_seq = version_seq + 1, tx_from = clock_timestamp() \
+                 WHERE id = $1::uuid AND version_seq = $3",
+            )
+            .bind(&node_id)
+            .bind(at)
+            .bind(expect)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| NsErr::Plain(format!("tomb-update: {e}")))?;
+            tx.commit().await.map_err(|e| NsErr::Plain(format!("commit: {e}")))?;
+        } else {
+            tx.commit().await.map_err(|e| NsErr::Plain(format!("commit: {e}")))?;
+        }
+    }
+
+    let mut tombs: Vec<String> = sqlx::query_scalar(
+        "SELECT id::text FROM public.node \
+         WHERE deleted_at IS NOT NULL AND deleted_at <= $1::timestamptz",
+    )
+    .bind(cutoff)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("tombstones: {e}")))?;
+    tombs.sort();
+
+    let created_since: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.node WHERE created_at >= $1::timestamptz",
+    )
+    .bind("2026-01-01T00:00:00+00")
+    .fetch_one(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("created_since: {e}")))?;
+
+    let cc_rows = sqlx::query(
+        "SELECT cited_claim_id::text AS cid, count(*) AS n FROM public.citation \
+         GROUP BY cited_claim_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("citations: {e}")))?;
+    let mut cc: Vec<(String, i64)> = cc_rows
+        .iter()
+        .map(|r| (r.get::<String, _>("cid"), r.get::<i64, _>("n")))
+        .collect();
+    cc.sort();
+
+    let node_citations: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.citation WHERE citing_node_id = $1::uuid",
+    )
+    .bind(&node_id)
+    .fetch_one(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("node_citations: {e}")))?;
+
+    sqlx::query(
+        "INSERT INTO public.node_deletion_audit \
+             (node_id, title, tombstoned_at, event_kind, deleted_at, ttl_days, operator, reason) \
+         VALUES ($1::uuid, $2, $3::timestamptz, 'purge', $4::timestamptz, $5, $6, $7)",
+    )
+    .bind(&node_id)
+    .bind(&title)
+    .bind(at)
+    .bind(audit_at)
+    .bind(ttl.map(|v| v as i32))
+    .bind(&operator)
+    .bind(&reason)
+    .execute(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("audit: {e}")))?;
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.node_deletion_audit WHERE node_id = $1::uuid",
+    )
+    .bind(&node_id)
+    .fetch_one(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("audit-list: {e}")))?;
+
+    let has_purge: bool = sqlx::query_scalar(
+        "SELECT max(deleted_at) IS NOT NULL FROM public.node_deletion_audit \
+         WHERE event_kind = 'purge'",
+    )
+    .fetch_one(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("last_purge: {e}")))?;
+
+    let nb_rows = sqlx::query(&format!(
+        "SELECT n.id::text AS id, n.title, (1 - (n.{column} <=> q.{column}))::text AS sim \
+         FROM public.node n, \
+              (SELECT {column} FROM public.node WHERE id = $1::uuid) q \
+         WHERE n.id <> $1::uuid AND n.{column} IS NOT NULL \
+           AND q.{column} IS NOT NULL \
+           AND n.archived_at IS NULL AND n.deleted_at IS NULL \
+         ORDER BY n.{column} <=> q.{column} \
+         LIMIT $2",
+    ))
+    .bind(&node_id)
+    .bind(k as i64)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| NsErr::Plain(format!("discover: {e}")))?;
+    let neighbors: Vec<Value> = nb_rows
+        .iter()
+        .map(|r| {
+            json!({
+                "id": r.get::<String, _>("id"),
+                "title": r.get::<Option<String>, _>("title"),
+                "sim": r.get::<String, _>("sim").parse::<f64>().unwrap_or(0.0),
+            })
+        })
+        .collect();
+
+    let mut citation_counts = serde_json::Map::new();
+    for (cid, n) in cc {
+        citation_counts.insert(cid, json!(n));
+    }
+    Ok(json!({
+        "mode": "misc-reads",
+        "tombstones": tombs,
+        "created_since": created_since,
+        "citation_counts": citation_counts,
+        "node_citations": node_citations,
+        "audit_count": audit_count,
+        "has_purge": has_purge,
+        "neighbors": neighbors,
     }))
 }
 
