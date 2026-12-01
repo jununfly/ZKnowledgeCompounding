@@ -43,7 +43,7 @@ Data Storage 子系统负责什么状态、以什么结构持久化、对上层�
 - [implemented] **embedding 双列**：`embedding vector(768)`（nomic，`EMBEDDING_DIM=768`）+ `0008` 新增 `embedding_4096 vector(4096)`（qwen3，`EMBEDDING_4096_DIM=4096`）。白名单 `EMBEDDING_COLUMNS={"embedding","embedding_4096"}` 防注入；相似度用 `<=>`，`sim=1-distance`。`embedding_4096` 明确不入历史（派生数据）。Rust 侧在 `search_sql.rs::run_embedding` / `search_embedding.rs` 复刻同一白名单与 `<=>`。
 - [implemented] **其他表**：`meta_claim`（`evidence_refs uuid[] NOT NULL` + `produced_by/revises/tx_from/tx_to` + D9 六字段）、`modeling_artifact`（唯一无 `version_seq`/OCC 的表）、`edge`、`context`/`context_member`、`citation`、`review_queue`、`interval_adjustment`（`kind ∈ baseline|budget|feedback`）、`attention_observation`、`llm_call_score`（`0007`）、`proposal_log`（`0004`+`0006`+`0005`）、`task_queue`（`0009`）、`node_deletion_audit` + `deleted_at`（`0011`）。Rust `search_sql.rs::run_mcp_query` 直读 `meta_claim.evidence_refs`，`run_rqlist`/`run_resolve` 直读直写 `review_queue`。
 - [implemented] **OCC / 迁移**：`0003` 加 `version_seq` 列（node / node_history / meta_claim / context）；`schema_migration` 表 + sha256 留痕（`migrate.py`）。迁移执行器目前为 Python-only。
-- [unknown] `0001` 基线迁移是否曾被就地修改（sha256 闸门只约束「之后禁止改」，历史事实无独立证据）。
+- [implemented] **0001 基线从未被就地修改（F 项取证，2026-12-01）**：三路证据互证——① `git log --follow` 全历史仅一个提交（`e8967b3` 创建），再无触碰；② 提交内文件 sha256 = 当前文件 sha256 = `824880c4…87`；③ 两个独立库的 `schema_migration` 留痕（zkc_dev 应用于 2026-10-30T17:43Z、zkc_metric_record 于 2026-11-27）记录的 sha256 与①②逐字节一致——即**应用时刻写入库的内容与今日文件字节相同**，「应用后被改」被排除（应用前、首次提交前的窗口内文件内容即提交内容，由留痕 sha 封口）。`migrate verify` 双库复跑全 ✓。
 
 ## Interface
 
