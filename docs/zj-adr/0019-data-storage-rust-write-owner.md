@@ -55,6 +55,10 @@ ADR-0018 §一 把迁移边界分四类。Data Storage 写面落在 **「Q5 data
 2. `app replay` 达 **100% / fallback 0%**（对齐 ADR-0018 交付判据）；
 3. 不变式等价锁定：双时态版本链、`被阻塞`类派生不入历史、`clock_timestamp()` 提交序单调、embedding 列白名单；
 4. 该写片切 owner 前保留 kill switch（`RUST_ANYTHING_UNIT_<unit>=original`）与 DSN 缺失回落 Python 两条退路，稳定后再评估移除。
+   **移除评估（D 项，2026-12-01）：判定不移除，退路已由「虚设」补齐为「真实」**——
+   - 评估发现的缺口：tk1–tk4 写面单元的分派臂原无 env kill switch，且 DSN 缺失回落走 `original::run`（录制的 `metrics_snapshot.py` 命令），对 unit argv 会 argparse 报错——两条退路在分派层均不生效。已修复：`RUST_ANYTHING_UNIT_NODE_SAVE/NODE_ORCHESTRATE=original` 与 DSN 缺失均路由到 Python 契约 harness `scripts/zkc_node_save.py`（JSON 键 → kebab flag 1:1 映射；解释器解析 = 仓内 `.venv-zkc`，`RUST_ANYTHING_PYTHON` 可覆盖），kill switch 回退输出与 harness 直跑**字节等价**（decay/purge 实测）。
+   - 不移除的依据：生产接线尚未发生（ADR-0018 §三「代码能力 ≠ 生产接线」caveat，`src/zkc/**` 仍是现行生产实现）——切流前回退路径是唯一运行时保险；且 `rust-anything 5.0.0` 实测无 `lift` 子命令（实际为 `enable`/`disable`），ADR-0018 §三「`app lift` 未执行」按现工具语义即 `enable` 未执行，口径不变。
+   - 移除触发器（可检验）：生产 Rust 数据路径持续运行 ≥30 天且 ① `RUST_ANYTHING_FALLBACK_LOG` 零新增、② 每周 replay/CI 全绿、③ 无 kill switch 人工触发记录——三者齐备后可由运维侧提新 ADR 移除（或转为 shadow 对照）。
 
 ## 五、诚实边界（本 ADR 不冒充的事）
 

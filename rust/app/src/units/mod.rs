@@ -143,6 +143,60 @@ fn original_unit(unit: &str, name: &str, raw: &str) -> ExitCode {
     }
 }
 
+/// Kill-switch / DSN-fallback route for the DB write-surface units (dp-driven tk1–tk4;
+/// ADR-0019 §四4). The Python contract harness `scripts/zkc_node_save.py` IS the original
+/// for these units (it drives the production `pg.py` oracle), and its flags mirror the
+/// JSON keys 1:1 (snake_case → kebab flag; `node_ids` array → comma-joined `--node-ids`).
+/// `original::run` cannot serve these units: its recorded command is
+/// `metrics_snapshot.py`, which does not accept unit argv.
+fn harness_fallback(script: &str, mode: &str, args: &[Value]) -> ExitCode {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // Interpreter resolution mirrors the repo's `make test PY=.venv-zkc/bin/python`
+    // convention: the repo venv (which carries psycopg + the src-layout package),
+    // overridable for deployments via RUST_ANYTHING_PYTHON.
+    let python = std::env::var_os("RUST_ANYTHING_PYTHON")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let venv = root.join(".venv-zkc/bin/python");
+            if venv.exists() {
+                venv
+            } else {
+                PathBuf::from("python3")
+            }
+        });
+    let mut cmd = Command::new(python);
+    // src layout: repo root alone does not expose the `zkc` package; the interpreter the
+    // harness normally runs under (venv editable install) gets it from PYTHONPATH.
+    cmd.env("PYTHONPATH", root.join("src"));
+    cmd.arg(root.join(script)).arg("--mode").arg(mode);
+    if let Some(Value::Object(map)) = args.first() {
+        for (key, value) in map {
+            match value {
+                Value::Null => {}
+                Value::Array(items) => {
+                    let joined = items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    cmd.arg(format!("--{}", key.replace('_', "-"))).arg(joined);
+                }
+                Value::String(s) => {
+                    cmd.arg(format!("--{}", key.replace('_', "-"))).arg(s.clone());
+                }
+                other => {
+                    cmd.arg(format!("--{}", key.replace('_', "-")))
+                        .arg(other.to_string());
+                }
+            }
+        }
+    }
+    match cmd.status() {
+        Ok(status) => ExitCode::from((status.code().unwrap_or(1) & 0xff) as u8),
+        Err(e) => fail(format!("cannot run Python harness: {e}")),
+    }
+}
+
 pub fn dispatch(command: &str, matches: &ArgMatches) -> Option<ExitCode> {
     match command {
         "unit-transport" => {
@@ -411,6 +465,9 @@ pub fn dispatch(command: &str, matches: &ArgMatches) -> Option<ExitCode> {
                 Err(code) => return Some(code),
             };
             let dsn = std::env::var("ZKC_PG_DSN").ok();
+            if sent_to_original("NODE_SAVE") || dsn.is_none() {
+                return Some(harness_fallback("scripts/zkc_node_save.py", &name, &args));
+            }
             node_save::run(&name, &args, dsn.as_deref())
         }
         "unit-node-orchestrate" => {
@@ -419,6 +476,9 @@ pub fn dispatch(command: &str, matches: &ArgMatches) -> Option<ExitCode> {
                 Err(code) => return Some(code),
             };
             let dsn = std::env::var("ZKC_PG_DSN").ok();
+            if sent_to_original("NODE_ORCHESTRATE") || dsn.is_none() {
+                return Some(harness_fallback("scripts/zkc_node_save.py", &name, &args));
+            }
             orchestrate::run(&name, &args, dsn.as_deref())
         }
         crate::cli::ROOT => {
