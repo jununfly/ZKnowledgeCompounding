@@ -1,3 +1,9 @@
+# Data Storage 读路径收敛（ADR-0019 A 项）· DP 逐字决策归档
+
+> 来源：dp-driven 载体 `docs/plans/dp-driven/data-storage-rust-read/`（2026-12-01 closeout 后物理删除）。
+> 一次性取证归档（evidence），不作 proof/产品语义来源；语义结论权威 = ADR-0019 + `docs/architecture/ta-data-storage.md`。
+> 姊妹篇：`data-storage-rust-decisions-2026-12-01.md`（写面 tk0–tk6）。
+
 # Data Storage 读路径收敛 Rust（ADR-0019 A 项）
 
 写面已收口（tk0–tk4，2026-12-01）；本载体跟踪读接口逐点 A-path 收口：
