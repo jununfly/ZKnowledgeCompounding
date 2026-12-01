@@ -25,6 +25,7 @@ mod mcp_exposure;
 mod metrics_report;
 mod node_save;
 mod orchestrate;
+mod search_domain;
 mod operator_guard;
 mod percentile;
 mod r14_judgment;
@@ -173,20 +174,32 @@ fn harness_fallback(script: &str, mode: &str, args: &[Value]) -> ExitCode {
         for (key, value) in map {
             match value {
                 Value::Null => {}
-                Value::Array(items) => {
-                    let joined = items
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(",");
-                    cmd.arg(format!("--{}", key.replace('_', "-"))).arg(joined);
+                // store_true style flags (e.g. zkc_search.py --include-archived):
+                // present only when true.
+                Value::Bool(b) => {
+                    if *b {
+                        cmd.arg(format!("--{}", key.replace('_', "-")));
+                    }
                 }
-                Value::String(s) => {
-                    cmd.arg(format!("--{}", key.replace('_', "-"))).arg(s.clone());
+                Value::Array(items) => {
+                    let val = if items.iter().any(|i| !i.is_string()) {
+                        // numeric arrays (canned vectors) are JSON payloads for the flag
+                        serde_json::to_string(value).unwrap_or_default()
+                    } else {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    };
+                    cmd.arg(format!("--{}", key.replace('_', "-"))).arg(val);
                 }
                 other => {
-                    cmd.arg(format!("--{}", key.replace('_', "-")))
-                        .arg(other.to_string());
+                    let s = match other {
+                        Value::String(s) => s.clone(),
+                        v => v.to_string(),
+                    };
+                    cmd.arg(format!("--{}", key.replace('_', "-"))).arg(s);
                 }
             }
         }
@@ -480,6 +493,17 @@ pub fn dispatch(command: &str, matches: &ArgMatches) -> Option<ExitCode> {
                 return Some(harness_fallback("scripts/zkc_node_save.py", &name, &args));
             }
             orchestrate::run(&name, &args, dsn.as_deref())
+        }
+        "unit-search-domain" => {
+            let (name, _raw, args) = match unit_args(matches) {
+                Ok(parsed) => parsed,
+                Err(code) => return Some(code),
+            };
+            let dsn = std::env::var("ZKC_PG_DSN").ok();
+            if sent_to_original("SEARCH_DOMAIN") || dsn.is_none() {
+                return Some(harness_fallback("scripts/zkc_search.py", &name, &args));
+            }
+            search_domain::run(&name, &args, dsn.as_deref())
         }
         crate::cli::ROOT => {
             if sent_to_original("METRICS_SNAPSHOT") {

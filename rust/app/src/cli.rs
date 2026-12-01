@@ -35,6 +35,7 @@ pub const UNIT_COMMANDS: &[&str] = &[
     "unit-mcp-resolve",
     "unit-node-save",
     "unit-node-orchestrate",
+    "unit-search-domain",
 ];
 
 fn rest() -> Arg {

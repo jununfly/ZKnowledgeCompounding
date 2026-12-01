@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use serde_json::{Map, Value, json};
 use sqlx::Row;
 
-const SELECT_COLS: &str =
+pub(crate) const SELECT_COLS: &str =
     "id::text, title, content, track::text, round(COALESCE(decay_score, 0)::numeric, 4)::float8 AS decay, \
      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS') || '+00:00' AS created_at";
 
@@ -154,7 +154,7 @@ pub(crate) async fn run_embedding(dsn: &str, p: &Value) -> Result<Vec<Value>, St
     Ok(hits)
 }
 
-fn as_num(v: &Value) -> Option<f64> {
+pub(crate) fn as_num(v: &Value) -> Option<f64> {
     v.as_f64().or_else(|| match v {
         Value::Object(o) if o.len() == 1 => {
             let (k, inner) = o.iter().next()?;

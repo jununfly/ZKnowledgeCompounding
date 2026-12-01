@@ -74,6 +74,45 @@ def run_search_embedding(store, *, vector, k, include_archived, column) -> dict:
     }
 
 
+def run_search_merge(store, *, q, track, decay_min, decay_max, include_archived, order,
+                     limit, k, column, encoder_vector, encoder_fail) -> dict:
+    """sA1（ADR-0021）：驱动生产 search.search 的**双路 merge**，encoder 为 canned 替身。
+
+    固化缝 = ADR-0021 的「provider 出参化」：向量/抛错行为由参数给定，
+    真 encoder 不参与录制；生产 domain 代码零改动（oracle 不变式安全）。
+    sim round(,4) 与 sqlx 侧 round(::numeric,4)::float8 对齐（既有 run_embedding 口径）。
+    """
+    from zkc.encoder import EncoderError
+
+    if encoder_fail is not None:
+        def encoder(_texts):
+            raise EncoderError(encoder_fail)
+    elif encoder_vector is not None:
+        vec = json.loads(encoder_vector)
+
+        def encoder(_texts):
+            return [vec]  # canned：任意 q → 固定向量（录制输入集上的确定性）
+    else:
+        encoder = None  # 未注入 → 降级分支不触发，仅结构化（q 有值也跳过 embedding）
+
+    res = SE.search(
+        store, q=q, track=track, decay_min=decay_min, decay_max=decay_max,
+        include_archived=include_archived, order=order, limit=limit,
+        encoder=encoder, k=k, column=column,
+    )
+    return {
+        "hits": [
+            {**_node_dict(h.node), "source": h.source,
+             "sim": None if h.sim is None else round(h.sim, 4)}
+            for h in res["hits"]
+        ],
+        "structured_count": res["structured_count"],
+        "embedding_count": res["embedding_count"],
+        "degraded": res["degraded"],
+        "degrade_reason": res["degrade_reason"],
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="ZKC 结构化检索（JSON 契约）")
     ap.add_argument("--storage", default=None, help="pg（默认经 get_storage）或 memory")
@@ -85,8 +124,14 @@ def main() -> None:
     ap.add_argument("--include-archived", dest="include_archived", action="store_true")
     ap.add_argument("--order", default="created_desc",
                     choices=["created_desc", "created_asc", "decay_desc"])
-    ap.add_argument("--mode", default="structured", choices=["structured", "embedding"],
-                    help="structured=过滤排序；embedding=pgvector `<=>` 余弦 top-k")
+    ap.add_argument("--mode", default="structured",
+                    choices=["structured", "embedding", "merge"],
+                    help="structured=过滤排序；embedding=pgvector `<=>` 余弦 top-k；"
+                         "merge=search.search 双路 + canned encoder（sA1）")
+    ap.add_argument("--encoder-vector", dest="encoder_vector", default=None,
+                    help="merge 模式 canned 向量（JSON list[float]）")
+    ap.add_argument("--encoder-fail", dest="encoder_fail", default=None,
+                    help="merge 模式 canned EncoderError 文案（给定则 encoder 抛错）")
     ap.add_argument("--vector", default=None, help="embedding 模式查询向量（JSON list[float]）")
     ap.add_argument("--k", type=int, default=10)
     ap.add_argument("--column", default="embedding", choices=["embedding", "embedding_4096"])
@@ -94,7 +139,14 @@ def main() -> None:
     args = ap.parse_args()
 
     store = get_storage(args.storage or os.environ.get("ZKC_STORAGE", "pg"))
-    if args.mode == "embedding":
+    if args.mode == "merge":
+        out = run_search_merge(
+            store, q=args.q, track=args.track, decay_min=args.decay_min,
+            decay_max=args.decay_max, include_archived=args.include_archived,
+            order=args.order, limit=args.limit, k=args.k, column=args.column,
+            encoder_vector=args.encoder_vector, encoder_fail=args.encoder_fail,
+        )
+    elif args.mode == "embedding":
         if not args.vector:
             raise SystemExit("--mode embedding requires --vector")
         out = run_search_embedding(

@@ -36,6 +36,7 @@ status: accepted
 ## 三、切片 DoD 与顺序
 
 - **sA1 search 双路 merge**（结构化读面 rA 系列 + embedding 召回 `search_embedding` 均已在先）：输入 = canned q 向量 + DB 态；契约 = hits 序/`structured_count`/`embedding_count`/`degraded`/`degrade_reason`；须覆盖 encoder 抛错降级路径与 column/维度配对错降级。
+  **✅ 已收口（2026-12-01）**：harness `zkc_search.py --mode merge`（canned encoder 注入生产 `search.search`，零生产源码改动）+ Rust `unit-search-domain::merge`（复用 `search_sql::run_query` 结构化面 + 全列 KNN + 双序去重 + degrade 字面）；3 case（both/degraded/no-encoder）+ kill switch 回退字节等价；`app replay` 225→**228/228、fallback 0%**、`make test` 671 OK。column/维度配对错路径未单列 case（维度不符会走 psycopg 操作错误而非 EncoderError，降级语义不覆盖——留 sA2 或后续 fuzz 补面）。
 - **sA2 routing merge**：`unit-routing`（TF-IDF 信号 B）已收口；本片只补「信号 A decision dict × 信号 B × gate 阈值」的 merge 三分支（track 落定/vague 弃权/unrouted），decision dict 为入参。
 - **sA3 ingest_with_routing**：组合 sA1/sA2 输入形态 + 固定 `valid_from` + canned embedding，产出 = node 落库（版本链写面已收口）+ review_queue classify 入队；契约投影用既有「写后读」组合模式（effects + stdout 双证）。
 - 每片完成后：`ta-data-storage.md`/`ta-data-flow.md` 对应条目回填，三片全收口后可另立 ADR 把 domain 胶合层 Destination 正式转 Rust（届时才触及 ADR-0018 §一「工具编码」行）。
