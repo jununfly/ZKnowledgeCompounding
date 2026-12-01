@@ -20,8 +20,10 @@
 4. **翻案入口收窄且明示**：CLI 语法 behavior 已 13/13 可证，
    唯一阻塞是 `size` 启发式（13.4x，阈值 3x，工具 5.0.0 无豁免 flag）。若未来 zj 决定为消除
    CLI 跨进程边界而放宽 definition-of-done，须走新 ADR + 显式证据，不得默认翻案。
-   search/ingest/routing 链因 LLM/embedding 非确定性缝，**不能仅凭代价证据翻案**，
-   须先有「可固化录制缝」的技术方案。
+    search/ingest/routing 链因 LLM/embedding 非确定性缝，**不能仅凭代价证据翻案**，
+    须先有「可固化录制缝」的技术方案。（**2026-12-01 更新：该前置方案已由
+    [ADR-0021](0021-domain-recording-seam-design.md) 确立——缝即既有注入点，
+    canned provider + provider 出参化，无需改生产源码；切片 sA1–sA3 尚未开工。**）
 
 ## 一、边界分类学（现行口径）
 
@@ -30,7 +32,7 @@
 | 边界类型 | 可机械证 | 失败模式 | 代表函数 | 现行处置 |
 |---|---|---|---|---|
 | Q5 dataclass/Storage | 黑盒可证（A 路径） | unit bridge `_enc` 编不出 dataclass | `metrics_report` 之外的 7 个 `MetricInputs` 函数 | `metrics_report` 已走 A 路径迁 Rust；其余 7 个留 Python（report 中间计算，不造成生产双运行时） |
-| 工具编码 | 不可（无 oracle） | bridge `_enc` 编不出 `Storage`/域对象；LLM/embedding 非确定性缝 | `search`/`ingest`/`routing` | 永久留 Python；Rust 侧编排壳委托；`zkc_capture` success path 返回 `not-ported` |
+| 工具编码 | 不可（无 oracle）→ **方案已确立（ADR-0021：canned 缝可造 oracle）** | bridge `_enc` 编不出 `Storage`/域对象；LLM/embedding 非确定性缝 | `search`/`ingest`/`routing` | 永久留 Python；Rust 侧编排壳委托；`zkc_capture` success path 返回 `not-ported`；翻案前置由 [ADR-0021](0021-domain-recording-seam-design.md) 成立，切片 sA1–sA3 待实施 |
 | 价值 + oracle 强度 | 可桥但弱 oracle | 无单测 + 收益错配（CI 门非 app） | `_slice_function`/`_is_roadmap_carrier` | 永久留 Python；不在生产路径，与双运行时零关联 |
 | 库/语法编码 | 可证（behavior 13/13） | 仅 `size` 启发式系统性误判（13.4x） | `cli.parse_args`/`_make_parser` | 留 Python；`rust/cli-clap-rs` 实证勿 enable；翻案入口已由 [ADR-0020](0020-cli-size-heuristic-verdict.md) 履行（判定不翻案，2026-12-01） |
 
