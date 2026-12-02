@@ -1,0 +1,10 @@
+{
+  "track": "unrouted",
+  "confidence": 0.9,
+  "llm_track": "static",
+  "llm_conf": 0.9,
+  "lexical_track": "dynamic",
+  "lexical_conf": 0.7,
+  "source": "abstain-disagree",
+  "aborted": "signals-disagree-or-lexical-undecided"
+}

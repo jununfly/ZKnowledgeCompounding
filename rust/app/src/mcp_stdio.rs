@@ -306,32 +306,34 @@ fn call_tool(name: &str, arguments: &Value, dsn: Option<&str>) -> Outcome {
             })
         }
         "zkc_review_queue_resolve" => crate::db::block_on(crate::units::search_sql::resolve_raw(dsn, arguments)),
-        // zkc_capture: only the PRE-INGEST validations are deterministic (before any uuid4 node id /
-        // now() / Ollama routing / DB write). The successful ingest path is a Q5+write boundary and is
-        // NOT ported / not byte-reproducible; we reproduce exactly what raises before ingest.
+        // zkc_capture (sB2, ADR-0022 §四): the success path IS ported — full pipeline via
+        // capture_domain::run_capture (health/chat transport no-proxy + lexical fit + sA2
+        // merge + node INSERT + VAGUE enqueue), single truth source with `unit-capture`.
+        // Kill switch (0019 §四4 退路): RUST_ANYTHING_MCP_CAPTURE=off → restore the legacy
+        // "not ported" denial verbatim (recorded cases pin it; sB1 encoder-off 同风格).
+        // Pre-ingest validations stay byte-identical to the not-ported era arm.
         "zkc_capture" => {
-            const MAX_DOCS: usize = 1000; // recorded-literal: capture.MAX_DOCUMENTS_PER_CALL
-            let docs = arguments.get("documents").and_then(Value::as_array).cloned().unwrap_or_default();
-            if docs.len() > MAX_DOCS {
+            if std::env::var("RUST_ANYTHING_MCP_CAPTURE")
+                .is_ok_and(|v| v == "off" || v == "original" || v == "0")
+            {
                 return Outcome::Result(tool_result(
-                    format!("handler 执行失败：ValueError: 单次 capture 文档数上限 {MAX_DOCS}（收到 {}），请分批", docs.len()),
+                    crate::units::capture_domain::CAPTURE_NOT_PORTED_LITERAL.into(),
                     true,
                 ));
             }
-            for d in &docs {
-                let title = d.get("title").and_then(Value::as_str).unwrap_or("").trim();
-                if title.is_empty() {
-                    return Outcome::Result(tool_result(
-                        "handler 执行失败：ValueError: 每条 document 必须带非空 title".into(),
-                        true,
-                    ));
-                }
-            }
-            // All pre-ingest checks pass → real path needs ingest (uuid4 + now + Ollama) → not ported.
-            return Outcome::Result(tool_result(
-                "handler 执行失败：ValueError: zkc_capture ingest path not ported (uuid4/now/Ollama — Q5 write boundary)".into(),
-                true,
-            ));
+            // MAX_DOCS / empty-title validations live in capture_domain::run_capture only
+            // (single truth source); errors surface here via the ValueError wrapper below.
+            // production now() (ingest.py:133); random node ids stay in the response body
+            // (production contract), never projected here — projection is the recording face.
+            let docs = arguments.get("documents").and_then(Value::as_array).cloned().unwrap_or_default();
+            let valid_from = crate::units::capture_domain::now_rfc3339();
+            crate::db::block_on(crate::units::capture_domain::run_capture(
+                dsn, &docs, &valid_from,
+                &crate::units::capture_transport::default_base_url(),
+                &crate::units::capture_transport::default_corpus_path(),
+                crate::units::capture_domain::llm_gate_from_env(),
+                crate::units::capture_domain::require_dual_from_env(),
+            ))
         }
         other => Err(format!("{other} handler not ported")),
     };

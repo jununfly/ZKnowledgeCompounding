@@ -20,9 +20,9 @@ use serde_json::{Map, Value, json};
 const VAGUE: &str = "unrouted"; // routing.py:40
 // Production tuning defaults (PLACEHOLDER/SIMULATION values at record time), frozen so the
 // absent-flag round-trip through `harness_fallback` matches the harness's own defaults.
-const DEFAULT_LLM_GATE: f64 = 0.5; // tuning.ROUTING_LLM_CONF_GATE
+pub(crate) const DEFAULT_LLM_GATE: f64 = 0.5; // tuning.ROUTING_LLM_CONF_GATE
 const DEFAULT_LEX_GATE: f64 = 0.5; // tuning.ROUTING_LEXICAL_CONF_GATE
-const DEFAULT_REQUIRE_DUAL: bool = true; // tuning.ROUTING_REQUIRE_DUAL_SIGNAL
+pub(crate) const DEFAULT_REQUIRE_DUAL: bool = true; // tuning.ROUTING_REQUIRE_DUAL_SIGNAL
 
 /// Mirror of harness `_to_bool` / production truthiness for the flag-valued params.
 /// JSON booleans pass through; numbers are non-zero; strings accept true/false/1/0/yes/no
@@ -46,7 +46,7 @@ fn f64_or(v: &Value, default: f64) -> f64 {
 
 /// `DecisionRouter.predict` glue (routing.py:126-138): dict → (track|None, conf float|0.0);
 /// non-dict / absent track ∉ {static,dynamic,vague} → None; non-numeric confidence → 0.0.
-fn predict_llm(decision: &Value) -> (Option<String>, f64) {
+pub(crate) fn predict_llm(decision: &Value) -> (Option<String>, f64) {
     let obj = match decision.as_object() {
         Some(o) => o,
         None => return (None, 0.0),

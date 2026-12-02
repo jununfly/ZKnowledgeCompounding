@@ -28,7 +28,8 @@
     "unit-mcp-schedue",
     "unit-mcp-resolve",
     "unit-node-save",
-    "unit-encoder-transport"
+    "unit-encoder-transport",
+    "unit-capture"
   ],
   "units": [
     {

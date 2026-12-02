@@ -27,6 +27,7 @@ import json
 import math
 import os
 import re
+import urllib.error
 import urllib.request
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -50,6 +51,10 @@ SYSTEM_PROMPT = (
     "vague=不确定/含糊/需再确认/未想清楚。"
     "若信息不足以判断或表述含糊，track 必须为 vague。不要猜测。"
 )
+
+# no-proxy opener（sB2 同治，对齐 encoder.py:30）：Ollama 是 localhost 明文服务，
+# 绝不读 env http_proxy——否则 Clash 等代理下探活/对话会无限挂起。
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 # ----------------------------------------------------------------- 信号 A：LLM 客户端（可插拔）
@@ -81,7 +86,7 @@ class OllamaClient(ChatClient):
         """GET /api/tags 探活；不可达返回 False（交给 route_text 离线兜底）。"""
         try:
             req = urllib.request.Request(self.base_url + "/api/tags")
-            with urllib.request.urlopen(req, timeout=5.0) as resp:
+            with _OPENER.open(req, timeout=5.0) as resp:
                 return resp.status == 200
         except (urllib.error.URLError, OSError):
             return False
@@ -102,7 +107,7 @@ class OllamaClient(ChatClient):
             headers={"Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with _OPENER.open(req, timeout=self.timeout) as resp:
                 data = json.loads(resp.read())
         except (urllib.error.URLError, OSError, json.JSONDecodeError):
             return None  # 离线/不可达 → 信号缺失（交由 route_text 离线兜底）

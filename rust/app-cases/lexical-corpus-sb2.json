@@ -1,0 +1,9 @@
+[
+  {"text": "alpha beta gamma", "label": "static"},
+  {"text": "alpha beta gamma", "label": "static"},
+  {"text": "alpha beta gamma", "label": "static"},
+  {"text": "delta epsilon zeta", "label": "dynamic"},
+  {"text": "delta epsilon zeta", "label": "dynamic"},
+  {"text": "delta epsilon zeta", "label": "dynamic"},
+  {"text": "vague filler row", "label": "vague"}
+]

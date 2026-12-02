@@ -1,0 +1,4 @@
+bin.name = "metrics-snapshot"
+args = ["unit-routing-domain", "merge", '[{"decision":{"track":"dynamic","confidence":0.8},"llm_available":"true","client_healthy":"true","llm_gate":0.5,"lexical_present":"false","lex_track":null,"lex_conf":0.0,"lex_gate":0.5,"require_dual":"true"}]']
+status.code = 0
+fs.sandbox = true

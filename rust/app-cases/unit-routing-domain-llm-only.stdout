@@ -1,0 +1,10 @@
+{
+  "track": "dynamic",
+  "confidence": 0.8,
+  "llm_track": "dynamic",
+  "llm_conf": 0.8,
+  "lexical_track": null,
+  "lexical_conf": 0.0,
+  "source": "llm-only",
+  "aborted": "no-lexical-crosscheck"
+}

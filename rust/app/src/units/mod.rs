@@ -17,7 +17,10 @@ use clap::ArgMatches;
 use serde_json::{Value, json};
 
 mod artifact_shaping;
+pub(crate) mod capture_domain;
+mod capture_lexical;
 mod capture_profile;
+pub(crate) mod capture_transport;
 mod cross_source;
 mod distill_parse;
 mod encoder_transport;
@@ -554,6 +557,20 @@ pub fn dispatch(command: &str, matches: &ArgMatches) -> Option<ExitCode> {
                 return Some(harness_fallback("scripts/zkc_embed_transport.py", "embed", &args));
             }
             Some(encoder_transport::run(&name, &args))
+        }
+        // sB2 (ADR-0022 §四): zkc_capture success path front door（撤 not-ported）。
+        // DB write surface → ingest-domain shape: DSN missing OR kill switch ⇒ harness
+        // fallback (scripts/zkc_capture.py drives the production capture_documents oracle).
+        "unit-capture" => {
+            let (name, _raw, args) = match unit_args(matches) {
+                Ok(parsed) => parsed,
+                Err(code) => return Some(code),
+            };
+            let dsn = std::env::var("ZKC_PG_DSN").ok();
+            if sent_to_original("CAPTURE") || dsn.is_none() {
+                return Some(harness_fallback("scripts/zkc_capture.py", &name, &args));
+            }
+            capture_domain::run(&name, &args, dsn.as_deref())
         }
         crate::cli::ROOT => {
             if sent_to_original("METRICS_SNAPSHOT") {

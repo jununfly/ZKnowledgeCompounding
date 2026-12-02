@@ -1,0 +1,34 @@
+{
+  "profile": "capture",
+  "profile_enabled": true,
+  "allowed_writes": [
+    "node"
+  ],
+  "forbidden_writes": [
+    "distill/trigger",
+    "history/delete",
+    "history/update",
+    "interval_adjustment",
+    "meta_claim"
+  ],
+  "gate": "DecisionRouter + 双信号弃权 + review_queue 人审",
+  "captured": 1,
+  "items": [
+    {
+      "node_id": "<uuid>",
+      "track": "unrouted",
+      "vague": true,
+      "routing_source": "abstain-llm",
+      "decay_score": 0.0,
+      "untrusted": false,
+      "injection_markers": [],
+      "writes": [
+        "node"
+      ]
+    }
+  ],
+  "decay_initialized": true,
+  "untrusted_items": 0,
+  "injection_markers": [],
+  "note": "不可信内容只作纯文本存储；注入标记仅留痕，不构成任何写授权"
+}

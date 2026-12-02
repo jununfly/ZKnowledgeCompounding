@@ -26,7 +26,7 @@ use tokio::net::TcpStream;
 pub(crate) const NETWORK_FAIL_LITERAL: &str = "embed 调用失败: transport error";
 
 /// ① 解析 `http://host:port`（明文、无 TLS——Ollama 本机）。拒绝 https（本票不实现 TLS 传输）。
-fn parse_http_url(base_url: &str) -> Result<(String, u16), String> {
+pub(crate) fn parse_http_url(base_url: &str) -> Result<(String, u16), String> {
     let rest = base_url
         .strip_prefix("http://")
         .ok_or_else(|| "embed 调用失败: non-http base_url".to_string())?;
