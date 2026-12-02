@@ -11,7 +11,7 @@ status: accepted
 ## 决策摘要（现行权威）
 
 1. **domain 胶合层默认 owner 翻正为 Rust**：`search` 双路 merge、`routing.route_text` 双信号 merge、`ingest_with_routing` 的字段映射 + VAGUE 入队 + 落库编排，语义权威以 Rust A-path unit（`unit-search-domain` / `unit-routing-domain` / `unit-ingest-domain`）为准。Python `src/zkc/search.py` / `routing.py` / `ingest.py` 就此从「生产 owner」退为「接线前现网实现 + 录制期唯一 oracle」——与 ADR-0019 对 `pg.py` 的处置同款句式。
-2. **取代范围明示（三窄）**：① **仅胶合层**——provider 本体（Ollama HTTP / 采样语义、encoder 网络、tfidf 拟合）不翻，维持 ADR-0021 §决策摘要 3 的单一 Python 实现；② **仅 0021 §三 覆盖的三片**——0018 §一「工具编码」行内 `zkc_capture` success path 之外的其余项不自动翻案；③ **翻案不改存储面**——DB 读写副作用即 0019 已收口的访问层 A-path，本 ADR 只引用不复述。
+2. **取代范围明示（三窄）**：① **仅胶合层**——provider 本体（Ollama HTTP / 采样语义、encoder 网络、tfidf 拟合）不翻，维持 ADR-0021 §决策摘要 3 的单一 Python 实现（**2026-12-02 §五 Open-1 拍板收窄：transport 段可由 Rust 实现、接线片完成后即生产 owner；「不翻」续存于采样等价与 oracle 角色——字面修订见 §五**）；② **仅 0021 §三 覆盖的三片**——0018 §一「工具编码」行内 `zkc_capture` success path 之外的其余项不自动翻案；③ **翻案不改存储面**——DB 读写副作用即 0019 已收口的访问层 A-path，本 ADR 只引用不复述。
 3. **语义变更流程反转（owner 纪律）**：自翻正起，胶合行为（merge 分支、Node 字段映射、入队条件）的任何语义变更**先落 Rust 侧并补录制 case**，Python oracle 同步镜像；仅改 Python 而 Rust/金标不动的变更视同破坏真相源单点。`app replay` 全绿 + `make test` 671 OK 是双侧同演的持续门。
 4. **覆盖缺口不阻塞翻案、但阻塞接线**：0021 §三 诚实登记的未覆盖分支（sA1 维度配对错降级、sA2 abstain-disagree / abstain-offline / llm-only、sA3 相应 merge 分支的 ingest 后果）在接线前不构成生产风险（现网仍 Python），但**任一生产调用点切流前必须先补录对应 case**——列入 §四 各片 DoD 前置。
 
@@ -48,17 +48,17 @@ ADR-0018 判定 search/ingest/routing「不能仅凭代价翻案，须先有可�
 
 ## 四、接线门槛（生产 cutover 逐片 DoD）
 
-- **sB1 `zkc_query` 全量 merge 接线**：现状记录在案——Rust 前门 `run_mcp_query`（`search_sql.rs:176-209`）是**结构化单路近似**（`source` 恒 `"structured"`、`degraded` 恒 `false`、无 embedding 路、无 `private_claims` 脱敏拒绝分支，对照 `handlers.py:68-95` 全量 `search()`），即本片不仅是切流、同时是前门语义补齐。DoD：Open-1 拍板并落地 encoder 供给；补 sA1 缺口面（维度配对错降级）；接线后 MCP 输出（degraded / embedding 命中 / 脱敏拒绝）与 Python handlers 逐字节等价并由录制 case 锁定；kill switch + DSN 回落保留。
+- **sB1（2026-12-02 拍板拆票：sB1a 等价接线 + sB1b 启用新行为——避免「与 handlers 逐字节等价」验收被新行为污染）**。批准时点补充读码发现：Python `handlers.py:79` 同样**不注入 encoder**（`search.py:63` encoder=None 时 embedding 路整体跳过、非降级）——**两侧现状均为结构化单路、`degraded` 恒 false**；前门真实差异是缺 `private_claims` 脱敏拒绝分支与 `private_scope_denied` 埋点（`search_sql.rs:176-209` 对照 `handlers.py:68-95`），且 `zkc_capture` 现状根本不传 embedding（`capture.py:95-102`，生产新节点 embedding=None）。
+  - **sB1a 等价接线（无 provider 依赖）**：`zkc_query` 分派臂改接 `unit-search-domain::merge` 的 no-encoder 分支（sA1 `no-encoder` 录制 case 已在先钉住该路径），补 `private_claims` 拒绝分支 + 埋点载荷。DoD：新增 MCP query 录制 case（public 结构化命中 / private_claims 拒绝 / scope 默认）与 Python handlers 逐字节等价；`app replay` 100% / fallback 0%；kill switch + DSN 回落保留。
+  - **sB1b 启用 encoder 召回（Open-1(b) 裁定首个载体）**：为 MCP `zkc_query` 引入 embedding 候选召回（768/nomic，`search()` 默认 column）——**新行为，非等价迁移**。DoD：§五 Open-1(b) transport 方案落地且以 cassette/故障注入 case 钉住；补 sA1 缺口面（维度配对错降级，degrade 字符串口径依 transport 设计拍板）；正确性由录制 case + 本地 fake Ollama 定义，不以「对 Python 现网等价」验收（该行为 Python MCP 现网不存在）。
 - **sB2 `zkc_capture` success path 接线（撤 not-ported）**：现状 `mcp_stdio.rs:309-331` 仅复刻 pre-ingest 校验，成功路显式报「ingest path not ported（uuid4/now/Ollama — Q5 write boundary）」。本 ADR 后该阻塞的**录制可证部分已消解**（sA3），生产期 uuid4/now 由 Rust 侧直接生成（随机性/时钟是录制期命题，非生产障碍）。DoD：Open-1 拍板并落地 Ollama decision + 词法预测 + encoder 向量供给；补 sA2/sA3 缺口面（abstain-disagree / llm-only 及对应 ingest 后果）；三条主分支（commit-static / commit-dynamic / vague-enqueue）的 MCP 端到端 case 过 `app replay`；0019 §四 第 4 条同款退路与移除触发器条款适用。
 - **sB3 Web capture 入口处置**：`web/app.py:20/:103` 现调 Python `ingest_with_routing`，属 Q2=C 非迁移对象——翻案后该路径成为**已翻面的胶合层的现网执行体**。处置选项见 Open-2，未拍板前 web 维持现网运行，由 `make test` 钉住其与 Rust owner 的语义不漂移。
 - 每片通用门：`app replay` 100% / fallback 0%、`make test` 671 OK、stdout+effects 双证、回退字节等价。
 
 ## 五、接线前待拍板的开放决策（不阻塞本 ADR 翻案）
 
-- **Open-1 provider 出参的**生产**供给拓扑**：unit 契约是出参化的，生产期谁调 Ollama/encoder、结果如何进 Rust 胶合——
-  (a) **Python provider 薄适配器**：Rust 前门经 IPC/subprocess 调最小 Python provider 面（health/chat_json/encode/tfidf 预测），取回输出喂 Rust 胶合——provider 维持单一 Python 实现、胶合真相源单一，双运行时保留但收窄为 transport 级；
-  (b) **Rust 实现 provider transport**（HTTP 调用本身非采样语义）：须由本 ADR 或后续 ADR 对 0021 §决策摘要 3 做字面修订（「可迁 transport，不主张采样等价」）；
-  (c) **只翻案不接线**：Open-1 递延至接线专项。
+- **Open-1 provider 出参的**生产**供给拓扑**：**已拍板 = (b) Rust 实现 provider transport（zj 2026-12-02）**。由此对本 ADR §决策摘要 2① 及 ADR-0021 §决策摘要 3 做如下**字面修订**：provider 层分两段——**transport 段**（Ollama `/api/tags`·`/api/chat` 与 encoder `/api/embed` 的 HTTP 调用、词法语料装载与 fit 调用装配）**可由 Rust 实现，接线片完成后即为生产 owner**；**采样语义段**（模型输出之非确定性、temperature）仍**不做等价主张**，录制期 oracle 仍由 Python canned 注入承担（0021 §二 录制纪律原样不变）。「provider 本体永久不迁」自此收窄为「**采样等价与 oracle 角色**永久不迁」。
+  拍板接受的配套代价（入册为约束）：① transport 进入生产证明面——须以 cassette / 本地 fake Ollama / 故障注入 case 钉住；② Python 侧两套代理姿势不一致（encoder no-proxy opener vs `routing.py:83/:105` 裸 `urlopen` 随 env 代理），Rust 统一姿势由 sB1b 设计票定并落文档；③ `degrade_reason` 现为 `str(urllib 错误)` 字节串，Rust transport 的错误字符串口径在 sB1b 验收前须定；④ HTTP 客户端为新增依赖，选型须守 R19「依赖最少」并与 `db.rs` current-thread runtime 相处。落档：方案 (a) Python 薄适配器（原推荐，优势为零改判）与 (c) 递延**被否**。
 - **Open-2 Web capture 写入口**：(i) 豁免留痕（web=transport 壳，Python 执行体由 `make test` 守卫）/ (ii) web 改经 Rust 前门 / (iii) 写入口收敛 MCP、web 保读面。
 - **Open-3 补录面清单**：§决策摘要 4 所列分支，逐片接线前的最低录制覆盖面与是否引入 fuzz 对照，随各 sB 片开票时定。
 

@@ -8,6 +8,8 @@ status: accepted
 日期：2026-12-01
 状态：已接受（C 项技术方案：可行性 = **已具备**，缝已在代码里，缺的只是录制纪律；本 ADR 定方案与切片 DoD，**不翻 Destination**——domain 逐片转 owner 仍须各自收口证据）
 
+> **2026-12-02 局部更新（ADR-0022）**：① §三 预留的「另立 ADR 翻 Destination」已经 [ADR-0022](0022-domain-glue-rust-destination.md)（accepted，zj 2026-12-02）履行——三片收口后胶合层 owner 正式转 Rust；② §决策摘要 3「provider 本体永久不迁」由 ADR-0022 §五 Open-1 拍板**字面收窄**：transport 段（Ollama/encoder HTTP 调用、语料装载）可由 Rust 实现并于接线片后为生产 owner，「永久不迁」续存于**采样等价主张与录制期 oracle 角色**——本 ADR §二 录制纪律与胶合层等价口径不变。
+
 ## 决策摘要（现行权威）
 
 1. **「可固化录制缝」不需要新建注入架构**：实跑核查证实三个 domain 入口的非确定性来源**已经全部是注入点**——`search(encoder: Optional[Encoder])`（`src/zkc/encoder.py` 协议）、`DecisionRouter(client: ChatClient)`、`ingest_with_routing(decision_router=, lexical_router=, llm_available=, valid_from=, embedding=, ...)`。固化缝 = **在既有协议边界上放确定性录制替身（canned provider）**，不触生产源码（oracle 不变式安全，满足 ADR-0018 Q3=C「录制前不得改写 Python 测试/实现」）。
