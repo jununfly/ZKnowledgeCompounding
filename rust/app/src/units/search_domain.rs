@@ -162,15 +162,44 @@ pub(crate) async fn mcp_query(dsn: &str, p: &Value) -> Result<Value, String> {
         .and_then(Value::as_f64)
         .map(|x| json!(x.max(1.0) as i64))
         .unwrap_or(json!(20)); // recorded-literal: handlers.py limit default
-    let merged = run_merge(
-        dsn,
-        &json!({
-            "q": p.get("query").cloned().unwrap_or(Value::Null),
-            "limit": limit,
-            "include_archived": false,
-        }),
-    )
-    .await?;
+    // sB1b wire (ADR-0022 §四 sB1b): embedding recall is OPT-IN via the `encoder` argument, so
+    // the sB1a goldens (no `encoder` key) keep running the exact structured-only path — the
+    // existing 8 `unit-mcp-query-*` cases stay byte-identical (§四 sB1a 「既有项逐字节不变」).
+    // When present, the Open-1(b) transport supplies `encoder_vector`/`encoder_fail` into the
+    // SAME `run_merge` embedding branch (只供数据、不动胶合 — context-sB1.md §41). The transport
+    // itself degrades on failure (③), surfacing as `degraded=true` in the MCP envelope; the
+    // dedicated `RUST_ANYTHING_MCP_ENCODER=off` valve退「无 encoder 结构化单路」(decision ④) even
+    // when an `encoder` argument is present.
+    let mut merge_obj = json!({
+        "q": p.get("query").cloned().unwrap_or(Value::Null),
+        "limit": limit,
+        "include_archived": false,
+    });
+    let encoder_off = std::env::var("RUST_ANYTHING_MCP_ENCODER")
+        .is_ok_and(|v| matches!(v.as_str(), "off" | "original" | "0"));
+    if !encoder_off
+        && let Some(cfg) = p.get("encoder").filter(|v| v.is_object())
+        && let Some(text) = p.get("query").and_then(Value::as_str).filter(|s| !s.is_empty())
+    {
+        let base_url = cfg
+            .get("base_url")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| std::env::var("ZKC_OLLAMA_URL").ok())
+            .unwrap_or_else(|| "http://localhost:11434".to_string());
+        let model = cfg.get("model").and_then(Value::as_str).unwrap_or("nomic-embed-text");
+        let dim = cfg.get("dim").and_then(Value::as_f64).unwrap_or(768.0).max(0.0) as usize;
+        let timeout = cfg.get("timeout").and_then(Value::as_f64).unwrap_or(60.0);
+        match super::encoder_transport::embed_once(&base_url, text, model, dim, timeout).await {
+            Ok(vector) => merge_obj["encoder_vector"] = json!(vector),
+            Err(msg) => merge_obj["encoder_fail"] = json!(msg),
+        }
+        // column whitelist + candidate cap live in run_merge (whitelist-guarded); k default 1.0
+        // keeps the structured-only parity when unset, matching the sA1 merge contract.
+        merge_obj["column"] = cfg.get("column").cloned().unwrap_or(json!("embedding"));
+        merge_obj["k"] = cfg.get("k").cloned().unwrap_or(json!(1.0));
+    }
+    let merged = run_merge(dsn, &merge_obj).await?;
     let hits = merged.get("hits").and_then(Value::as_array).cloned().unwrap_or_default();
     let degraded = merged.get("degraded").cloned().unwrap_or(json!(false));
 

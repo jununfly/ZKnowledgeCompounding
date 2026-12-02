@@ -1,0 +1,6 @@
+{
+  "encoder_vector": null,
+  "encoder_fail": "embed 维度不符: 期望 768（nomic-embed-text），收到 512",
+  "degraded": true,
+  "degrade_reason": "embed 维度不符: 期望 768（nomic-embed-text），收到 512"
+}

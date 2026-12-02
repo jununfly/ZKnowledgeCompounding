@@ -1,0 +1,6 @@
+{
+  "encoder_vector": null,
+  "encoder_fail": "embed 调用失败: transport error",
+  "degraded": true,
+  "degrade_reason": "embed 调用失败: transport error"
+}

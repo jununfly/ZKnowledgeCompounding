@@ -13,7 +13,7 @@ path = "src/main.rs"
 clap = "4"
 serde_json = { version = "1", features = ["preserve_order"] }
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-none"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] } # net/io-util/time: sB1b /api/embed transport (ADR-0022 §五 Open-1(b), R19 — feature flags on the existing tokio, zero new crate)
 zkc-transport-rs = { path = "../transport-rs" }
 zkc-context-pure-rs = { path = "../context-pure-rs" }
 zkc-expiry-pure-rs = { path = "../expiry-pure-rs" }

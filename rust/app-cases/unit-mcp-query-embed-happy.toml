@@ -1,0 +1,5 @@
+bin.name = "metrics-snapshot"
+args = ["unit-mcp-query", "query", "[{\"query\":\"body 4\",\"limit\":20,\"scope\":\"public\",\"encoder\":{\"base_url\":\"http://127.0.0.1:55438\",\"model\":\"nomic-embed-text\",\"dim\":768,\"column\":\"embedding\",\"k\":3}}]"]
+env.add.ZKC_PG_DSN = "postgresql://postgres:zkc@localhost:55433/zkc_metric_record"
+status.code = 0
+fs.sandbox = true
