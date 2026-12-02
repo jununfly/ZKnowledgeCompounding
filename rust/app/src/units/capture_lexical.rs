@@ -25,6 +25,7 @@ const MIN_EXAMPLES_PER_CLASS: usize = 3; // routing.py:191 默认
 /// `(text, label)` 语料行；label ∈ {static,dynamic,vague}（vague 仅作负例）。
 pub(crate) struct Lexical {
     pub(crate) gate: f64,
+    pub(crate) gate_source: &'static str, // "seed" | "corpus-derived"（web_face 摘要用）
     pub(crate) fitted: bool,
     present: bool, // examples 非空 = production lexical_router 非 None
     idf: BTreeMap<String, f64>,
@@ -107,6 +108,7 @@ impl Lexical {
     pub(crate) fn new() -> Self {
         Lexical {
             gate: SEED_GATE,
+            gate_source: "seed",
             fitted: false,
             present: false,
             idf: BTreeMap::new(),
@@ -170,6 +172,7 @@ impl Lexical {
         if !self.centroids.is_empty() {
             if let Some(cal) = self.calibrate_gate() {
                 self.gate = cal;
+                self.gate_source = "corpus-derived";
             }
         }
         self.fitted = !self.centroids.is_empty();

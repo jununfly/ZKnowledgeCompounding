@@ -111,6 +111,18 @@ async fn route_doc(
 }
 
 /// `zkc_capture` success path。`valid_from`：录制面固定字面；生产面由调用方注入 now。
+/// `web_face`（sB3，Open-2 选项 ii）：web 前门专用 opt-in——items 追加 RoutingResult 摘要
+/// 字段（confidence/aborted/llm_track/lexical_track/lexical_gate/lexical_gate_source，
+/// `web/app.py::capture_note` 摘要契约所需；Python capture.py items 契约**不**含这些字段，
+/// 故默认面（false）保持与 oracle 字节等价），且调用方不投影 uuid（web 需真实 node_id）。
+/// `encoder_cfg`（sB3 ticket:28，DoD「encoder 向量供给」补课）：opt-in `encoder` 对象
+/// （形状同 `zkc_query`：{base_url?, model?, dim?, timeout?}）——在对象在场时逐 doc 对
+/// `text_for_routing` 走 sB1b `embed_once`，Ok → INSERT 带 embedding（列无固定维度，
+/// nomic 768 默认）；**Err → NULL（降级绝不抛，承 sA1 纪律；召回面上该 node 自然缺席）**。
+/// 缺省（无对象）= `embedding NULL`，与 Python capture 现网逐字节一致 ⇒ 既有金标零重录。
+/// 退路：`RUST_ANYTHING_MCP_ENCODER=off|original|0`（zkc_query 同款主阀）即使带对象也退 NULL。
+/// 可观察面：web_face items 增 `embedding_present`（默认面 parity 不暴露——Python oracle
+/// 契约无此字段）。
 pub(crate) async fn run_capture(
     dsn: &str,
     documents: &[Value],
@@ -119,6 +131,8 @@ pub(crate) async fn run_capture(
     corpus_path: &str,
     llm_gate: f64,
     require_dual: bool,
+    web_face: bool,
+    encoder_cfg: Option<&Value>,
 ) -> Result<Value, String> {
     let model = default_llm_model();
     let lexical = {
@@ -130,6 +144,21 @@ pub(crate) async fn run_capture(
         }
     };
     let pool = crate::db::acquire(dsn).await?;
+
+    // —— encoder 供给参数解析（ticket:28；形状/缺省同 search_domain.rs:180-190）——
+    let encoder_off = std::env::var("RUST_ANYTHING_MCP_ENCODER")
+        .is_ok_and(|v| matches!(v.as_str(), "off" | "original" | "0"));
+    let enc = if encoder_off { None } else { encoder_cfg.filter(|v| v.is_object()) };
+    let enc_cfg = enc.unwrap_or(&Value::Null);
+    let enc_base = enc_cfg
+        .get("base_url")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| std::env::var("ZKC_OLLAMA_URL").ok())
+        .unwrap_or_else(|| "http://localhost:11434".to_string());
+    let enc_model = enc_cfg.get("model").and_then(Value::as_str).unwrap_or("nomic-embed-text");
+    let enc_dim = enc_cfg.get("dim").and_then(Value::as_f64).unwrap_or(768.0).max(0.0) as usize;
+    let enc_timeout = enc_cfg.get("timeout").and_then(Value::as_f64).unwrap_or(60.0);
 
     // capture.py:78-80 量级节流——MAX_DOCS 校验只在此处一份（review 修复：前门
     // mcp_stdio 不再重复；Err 经 mcp_stdio 的 ValueError 包装得到同一字面）。
@@ -175,11 +204,23 @@ pub(crate) async fn run_capture(
         let llm_conf = result.get("llm_conf").and_then(Value::as_f64);
         let aborted = result.get("aborted").and_then(Value::as_str).unwrap_or("");
 
-        // node INSERT（pg.py:112-137 insert 分支；id/时间戳走列默认）
+        // node INSERT（pg.py:112-137 insert 分支；id/时间戳走列默认）。embedding：
+        // encoder opt-in 在场 → embed_once 供给（Err 降级 NULL，绝不抛）；缺省 → NULL。
+        let embedding: Option<Vec<f64>> = match enc {
+            Some(_) => {
+                super::encoder_transport::embed_once(&enc_base, &text_for_routing, enc_model, enc_dim, enc_timeout)
+                    .await
+                    .ok()
+            }
+            None => None,
+        };
+        let emb_sql = embedding.as_ref().map(|v| {
+            format!("[{}]", v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","))
+        });
         let rc: Option<f64> = if track != VAGUE { llm_conf } else { None };
         let new_id: String = sqlx::query_scalar(
             "INSERT INTO public.node (track, routing_confidence, title, content, valid_from, embedding) \
-             VALUES ($1::track_kind, $2, $3, $4, $5::timestamptz, NULL) \
+             VALUES ($1::track_kind, $2, $3, $4, $5::timestamptz, $6::vector) \
              RETURNING id::text",
         )
         .bind(&track)
@@ -187,6 +228,7 @@ pub(crate) async fn run_capture(
         .bind(&title)
         .bind(&content)
         .bind(valid_from)
+        .bind(&emb_sql)
         .fetch_one(&pool)
         .await
         .map_err(|e| format!("node insert: {e}"))?;
@@ -217,16 +259,47 @@ pub(crate) async fn run_capture(
                 }
             }
         }
-        items.push(json!({
-            "node_id": new_id,
-            "track": track,
-            "vague": track == VAGUE,
-            "routing_source": result.get("source").and_then(Value::as_str).unwrap_or(""),
-            "decay_score": score,
-            "untrusted": untrusted,
-            "injection_markers": markers,
-            "writes": ["node"],
-        }));
+        let mut item = Map::new();
+        item.insert("node_id".into(), json!(new_id));
+        item.insert("track".into(), json!(track));
+        item.insert("vague".into(), json!(track == VAGUE));
+        item.insert(
+            "routing_source".into(),
+            json!(result.get("source").and_then(Value::as_str).unwrap_or("")),
+        );
+        item.insert("decay_score".into(), json!(score));
+        item.insert("untrusted".into(), json!(untrusted));
+        item.insert("injection_markers".into(), json!(markers));
+        item.insert("writes".into(), json!(["node"]));
+        if web_face {
+            // web 摘要契约（web/app.py capture_note 返回体）：RoutingResult 字段 + 词法门槛。
+            item.insert(
+                "confidence".into(),
+                result.get("confidence").cloned().unwrap_or(json!(0.0)),
+            );
+            item.insert(
+                "aborted".into(),
+                result.get("aborted").cloned().unwrap_or(Value::Null),
+            );
+            item.insert(
+                "llm_track".into(),
+                result.get("llm_track").cloned().unwrap_or(Value::Null),
+            );
+            item.insert(
+                "lexical_track".into(),
+                result.get("lexical_track").cloned().unwrap_or(Value::Null),
+            );
+            item.insert(
+                "lexical_gate".into(),
+                json!(lexical.as_ref().map(|l| l.gate)),
+            );
+            item.insert(
+                "lexical_gate_source".into(),
+                json!(lexical.as_ref().map(|l| l.gate_source)),
+            );
+            item.insert("embedding_present".into(), json!(embedding.is_some()));
+        }
+        items.push(Value::Object(item));
     }
 
     // 响应体字段序 == capture.py:142-149 dict 插入序。
@@ -273,9 +346,12 @@ pub(crate) fn now_rfc3339() -> String {
     format!("{y:04}-{mth:02}-{d:02}T{h:02}:{m:02}:{s:02}+00:00")
 }
 
-/// `unit-capture capture` front door（录制面）：args[0] = {documents, valid_from?, base_url?,
-/// corpus?, llm_gate?, require_dual?}；stdout = 投影后的响应体（D1）。DSN 门控在 mod.rs
-/// （同 ingest-domain 形状）。gate/require_dual：显式入参 > env > tuning 默认镜像（见上）。
+/// `unit-capture capture` front door（录制面 + sB3 web 前门）：args[0] = {documents,
+/// valid_from?, base_url?, corpus?, llm_gate?, require_dual?, web_face?}。
+/// 默认（web_face 缺省 false）= 录制面：stdout 经 [`project`] 投影（D1，既有金标不变）。
+/// web_face=true = web 生产前门：不投影（真实 uuid）+ items 带 RoutingResult 摘要。
+/// DSN 门控在 mod.rs（同 ingest-domain 形状）。gate/require_dual：显式入参 > env > tuning
+/// 默认镜像（见上）。
 pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process::ExitCode> {
     if name != "capture" {
         return Some(crate::units::fail(format!("unknown capture fn: {name}")));
@@ -312,10 +388,16 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process
         .get("require_dual")
         .and_then(Value::as_bool)
         .unwrap_or_else(require_dual_from_env);
+    let web_face = p.get("web_face").and_then(Value::as_bool).unwrap_or(false);
+    let encoder_cfg = p.get("encoder").filter(|v| v.is_object());
 
-    match crate::db::block_on(run_capture(dsn, &documents, &valid_from, &base_url, &corpus, llm_gate, require_dual)) {
+    match crate::db::block_on(run_capture(
+        dsn, &documents, &valid_from, &base_url, &corpus, llm_gate, require_dual, web_face,
+        encoder_cfg,
+    )) {
         Ok(out) => {
-            println!("{}", serde_json::to_string_pretty(&project(&out)).unwrap_or_default());
+            let rendered = if web_face { out } else { project(&out) };
+            println!("{}", serde_json::to_string_pretty(&rendered).unwrap_or_default());
             Some(std::process::ExitCode::SUCCESS)
         }
         Err(e) => Some(crate::units::fail(format!("handler 执行失败：ValueError: {e}"))),

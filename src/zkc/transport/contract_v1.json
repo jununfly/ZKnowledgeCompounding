@@ -27,6 +27,10 @@
               },
               "required": ["title"]
             }
+          },
+          "encoder": {
+            "type": "object",
+            "description": "可选 encoder 供给（sB3 ticket:28）：{base_url?, model?, dim?, timeout?}，在场时对文档文本走 /api/embed 并把向量写入 node.embedding；缺省 embedding 为空。失败降级为空、绝不抛。主阀 RUST_ANYTHING_MCP_ENCODER=off 可整体关闭。"
           }
         },
         "required": ["documents"]

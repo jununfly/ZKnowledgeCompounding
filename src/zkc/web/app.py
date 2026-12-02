@@ -10,7 +10,9 @@ P4.2 每日复审队列 UI 将复用同一 FastAPI 骨架（create_app 返回 ap
 """
 from __future__ import annotations
 
+import json
 import os
+import subprocess
 from typing import Optional
 
 from fastapi import FastAPI, Form
@@ -82,6 +84,98 @@ CAPTURE_HTML = """<!doctype html>
 """
 
 
+def _split_note(note: str) -> tuple[str, Optional[str]]:
+    """快捕获拆分：标题取首行，正文取余下内容（capture_note 与 Rust 前门共用）。"""
+    note = (note or "").strip()
+    if not note:
+        raise ValueError("note 不能为空")
+    parts = note.split("\n", 1)
+    title = parts[0].strip() or note[:40]
+    content = parts[1].strip() if len(parts) > 1 else None
+    return title, content
+
+
+# ---------------------------------------------------------------------------
+# sB3（ADR-0022 §五 Open-2 选项 ii）：web capture 前门翻 Rust。
+# `POST /capture` 的生产执行体 = Rust `capture_domain::run_capture`（与 MCP zkc_capture
+# 共函数），经 subprocess `unit-capture capture --web_face`（真实 uuid + items 带
+# RoutingResult 摘要字段）。kill-switch `RUST_ANYTHING_WEB_CAPTURE=off|original|0` →
+# 退回 Python `ingest_with_routing`（0019 §四4 同款双退路）。
+# 注入缝：显式注入 store / routers（测试）时恒走 Python 路径——注入对象 Rust 侧不可见。
+RUST_CAPTURE_KILL_SWITCH = "RUST_ANYTHING_WEB_CAPTURE"
+RUST_CAPTURE_BIN_ENV = "ZKC_RUST_CAPTURE_BIN"
+RUST_CAPTURE_BIN_DEFAULT = "rust/app/target/debug/metrics-snapshot"
+
+
+def rust_front_selected(
+    *,
+    store=None,
+    decision_router: Optional[DecisionRouter] = None,
+    lexical_router: Optional[LexicalRouter] = None,
+) -> bool:
+    """capture 前门选型（纯函数）：kill-switch off → False；注入缝 → False；
+    DSN 缺失或二进制不存在 → False（自动退 Python，不硬失败）。"""
+    if os.environ.get(RUST_CAPTURE_KILL_SWITCH, "").strip().lower() in ("off", "original", "0"):
+        return False
+    if store is not None or decision_router is not None or lexical_router is not None:
+        return False
+    if not os.environ.get("ZKC_PG_DSN"):
+        return False
+    return os.path.exists(os.environ.get(RUST_CAPTURE_BIN_ENV, RUST_CAPTURE_BIN_DEFAULT))
+
+
+def capture_summary_from_rust(item: dict) -> dict:
+    """adapter（纯函数）：Rust run_capture web_face item → web 摘要契约（capture_note 返回体）。"""
+    return {
+        "node_id": item["node_id"],
+        "track": item["track"],
+        "confidence": item["confidence"],
+        "vague": item["vague"],
+        "source": item["routing_source"],
+        "aborted": item["aborted"],
+        "llm_track": item["llm_track"],
+        "lexical_track": item["lexical_track"],
+        "lexical_gate": item["lexical_gate"],
+        "lexical_gate_source": item["lexical_gate_source"],
+    }
+
+
+def rust_capture_note(
+    note: str,
+    *,
+    base_url: str,
+    corpus_path: Optional[str],
+    encoder_cfg: Optional[dict] = None,
+) -> dict:
+    """Rust 前门：subprocess `unit-capture capture --web_face`，返回 web 摘要。
+
+    执行体与 MCP zkc_capture 共函数（run_capture）；stdout 真实 uuid；失败（非零退出/
+    非法输出）抛 RuntimeError，由 app 级 exception_handler 兜底成 500 JSON。
+    `encoder_cfg`（sB3 ticket:28）：encoder 供给 opt-in（形状同 zkc_query 的 encoder
+    对象）；缺省 None → embedding NULL（Python 现网行为）。
+    """
+    title, content = _split_note(note)
+    argv = [{  # unit face 契约：`<fn> <json-array>`（mod.rs unit_args）——单个 object 包一层数组
+        "documents": [{"title": title, "content": content}],
+        "web_face": True,
+        "base_url": base_url,
+        **({"corpus": corpus_path} if corpus_path else {}),
+        **({"encoder": encoder_cfg} if encoder_cfg else {}),
+    }]
+    bin_path = os.environ.get(RUST_CAPTURE_BIN_ENV, RUST_CAPTURE_BIN_DEFAULT)
+    proc = subprocess.run(
+        [bin_path, "unit-capture", "capture", json.dumps(argv)],
+        capture_output=True, text=True, timeout=180,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"rust capture 前门失败: {proc.stderr.strip() or proc.stdout.strip()}")
+    out = json.loads(proc.stdout)
+    items = out.get("items") or []
+    if not items:
+        raise RuntimeError("rust capture 前门返回空 items")
+    return capture_summary_from_rust(items[0])
+
+
 def capture_note(
     note: str,
     *,
@@ -94,12 +188,7 @@ def capture_note(
 
     纯函数（无 HTTP 依赖），便于脱离 web 栈单测。标题取首行，正文取余下内容。
     """
-    note = (note or "").strip()
-    if not note:
-        raise ValueError("note 不能为空")
-    parts = note.split("\n", 1)
-    title = parts[0].strip() or note[:40]
-    content = parts[1].strip() if len(parts) > 1 else None
+    title, content = _split_note(note)
     node, res = ingest_with_routing(
         title=title,
         content=content,
@@ -136,6 +225,13 @@ def create_app(
     测试可注入 decision_router / lexical_router / store 以脱离 Ollama / PG。
     未注入时走 build_routers()（真实环境：Ollama + 可选词法语料）。
     """
+    # sB3（Open-2 ii）：前门选型在 **build_routers 遮蔽前** 用原始入参拍定（否则 built
+    # 路由会被误判成「注入缝」→ 恒 Python）。kill-switch / DSN / 二进制为进程级环境，
+    # 启动期评估一次即可。
+    use_rust_front = rust_front_selected(
+        store=store, decision_router=decision_router, lexical_router=lexical_router,
+    )
+
     if decision_router is None or lexical_router is None:
         built_dr, built_lr = build_routers(lexical_corpus_path)
         decision_router = decision_router or built_dr
@@ -166,6 +262,24 @@ def create_app(
 
     @app.post("/capture")
     def capture(note: str = Form(...)) -> dict:
+        # sB3（Open-2 选项 ii）：生产执行体翻 Rust（与 MCP zkc_capture 共函数 run_capture）；
+        # 选型已在 create_app 启动期拍定（use_rust_front，遮蔽前原始入参）；
+        # kill-switch / 注入缝 / DSN 缺失 → Python ingest_with_routing（既有行为不变）。
+        if use_rust_front:
+            base_url = getattr(getattr(decision_router, "client", None), "base_url", None) \
+                or routing.DEFAULT_OLLAMA_URL
+            # sB3 ticket:28：encoder 供给 opt-in（env 阀，缺省关 → embedding NULL 现网行为）。
+            encoder_cfg = None
+            if os.environ.get("ZKC_CAPTURE_ENCODER", "").strip().lower() in ("1", "on", "true"):
+                encoder_cfg = {
+                    "base_url": os.environ.get("ZKC_ENCODER_URL")
+                    or os.environ.get("ZKC_OLLAMA_URL")
+                    or routing.DEFAULT_OLLAMA_URL,
+                }
+            return rust_capture_note(
+                note, base_url=base_url, corpus_path=lexical_corpus_path,
+                encoder_cfg=encoder_cfg,
+            )
         return capture_note(
             note,
             store=store_,

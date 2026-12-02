@@ -3,7 +3,10 @@
 
 PY ?= python
 
-.PHONY: help setup db migrate verify test mcp-gate invariant serve dogfood dogfood-seed dogfood-drive
+# sB3 e2e 目标库（CI full job 用 zkc_dev：make test-e2e-capture ZKC_E2E_DSN=... 覆盖）
+ZKC_E2E_DSN ?= postgresql://postgres:zkc@localhost:55433/zkc_metric_record
+
+.PHONY: help setup db migrate verify test test-e2e-capture mcp-gate invariant serve dogfood dogfood-seed dogfood-drive
 
 help:
 	@echo "ZKC targets:"
@@ -12,6 +15,7 @@ help:
 	@echo "  make migrate        应用全部待执行 schema 迁移"
 	@echo "  make verify         校验已应用迁移 sha256 与磁盘一致"
 	@echo "  make test           运行全量单测套件"
+	@echo "  make test-e2e-capture  sB3 web capture 前门 e2e 三案（需 PG@55433 + rust 工具链，"
 	@echo "  make mcp-gate       ADR-0004 §3.5 提示注入验收闸门（CI 独立 job 同源命令）"
 	@echo "  make invariant      ADR-0005 rec-avoid 不变式谓词（CI 独立 job 同源命令）"
 	@echo "  make serve          启动 web 服务（127.0.0.1:8000，PG 后端）"
@@ -22,6 +26,22 @@ help:
 
 test:
 	$(PY) -m unittest discover -s tests
+
+# sB3（ADR-0022 §五 Open-2 / ticket:27）：web capture Rust 前门 e2e 三案的一键编排——
+# cargo build → 起 fake-ollama（chat@static0.9，同端口兼供 /api/embed）→ 环境门控
+# （ZKC_SB3_E2E=1）跑 tests.test_web_capture_front.RustFrontE2ETest（encoder happy /
+# encoder 死端口降级 / 离线兜底）→ 收 fake。前置：PG@55433 在跑（make db / make migrate）。
+# CI 的 full job（PG 已起）调用同一 target，避免本地与 CI 两套口径。
+test-e2e-capture:
+	cd rust/app && cargo build --quiet
+	$(PY) scripts/fake_ollama.py --port 55440 --chat-track static --chat-conf 0.9 >/dev/null 2>&1 & \
+	fake_pid=$$!; \
+	trap 'kill $$fake_pid 2>/dev/null' EXIT INT TERM; \
+	sleep 1; \
+	ZKC_SB3_E2E=1 \
+	ZKC_PG_DSN=$(ZKC_E2E_DSN) \
+	ZKC_OLLAMA_URL=http://127.0.0.1:55440 \
+	$(PY) -m unittest tests.test_web_capture_front.RustFrontE2ETest -v
 
 # ADR-0004 §3.5 提示注入 gate：三条断言 + 端到端 stdio 链路。
 # CI 的 mcp-injection-gate job 调同一命令，避免本地与 CI 走两套口径。

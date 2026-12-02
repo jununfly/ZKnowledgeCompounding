@@ -333,6 +333,8 @@ fn call_tool(name: &str, arguments: &Value, dsn: Option<&str>) -> Outcome {
                 &crate::units::capture_transport::default_corpus_path(),
                 crate::units::capture_domain::llm_gate_from_env(),
                 crate::units::capture_domain::require_dual_from_env(),
+                false, // MCP 契约面：items 不带 web 摘要字段（capture.py 对齐）
+                arguments.get("encoder").filter(|v| v.is_object()), // sB3 ticket:28 opt-in 供给
             ))
         }
         other => Err(format!("{other} handler not ported")),

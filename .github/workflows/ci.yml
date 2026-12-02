@@ -196,6 +196,15 @@ jobs:
       - name: Run tests (includes PG integration)
         run: make test
 
+      # sB3（ADR-0022 §五 Open-2 / ticket:27）：web capture Rust 前门 e2e 三案——
+      # 与本地同一 target（make test-e2e-capture），避免两套口径。
+      # rust 工具链仅此 job 需要（replay 仍为本地门，不在 CI）。
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Web capture Rust front e2e
+        run: make test-e2e-capture ZKC_E2E_DSN=postgresql://postgres:zkc@localhost:55433/zkc_dev
+
       # 两个外生锚（复审标注 / 每日收口埋点）的端到端回归：
       # seed 直写 PG，drive 打 localhost:8000 并独立直查落库。
       - name: Start web app
