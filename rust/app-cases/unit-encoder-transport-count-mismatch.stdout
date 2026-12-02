@@ -1,0 +1,6 @@
+{
+  "encoder_vector": null,
+  "encoder_fail": "embed 返回条数不符: 期望 1，收到 <class 'list'>",
+  "degraded": true,
+  "degrade_reason": "embed 返回条数不符: 期望 1，收到 <class 'list'>"
+}

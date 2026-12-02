@@ -1,0 +1,6 @@
+{
+  "encoder_vector": null,
+  "encoder_fail": "embed 维度不符: 期望 4096（qwen3-embedding），收到 768",
+  "degraded": true,
+  "degrade_reason": "embed 维度不符: 期望 4096（qwen3-embedding），收到 768"
+}

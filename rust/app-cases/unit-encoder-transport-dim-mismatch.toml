@@ -1,0 +1,4 @@
+bin.name = "metrics-snapshot"
+args = ["unit-encoder-transport", "embed", "[{\"text\":\"hello\",\"base_url\":\"http://127.0.0.1:55435\",\"model\":\"nomic-embed-text\",\"dim\":768}]"]
+status.code = 0
+fs.sandbox = true

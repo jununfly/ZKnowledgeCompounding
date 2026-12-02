@@ -20,13 +20,14 @@ mod artifact_shaping;
 mod capture_profile;
 mod cross_source;
 mod distill_parse;
+mod encoder_transport;
 mod ingest_domain;
 mod injection_detection;
 mod mcp_exposure;
 mod metrics_report;
 mod node_save;
 mod orchestrate;
-mod search_domain;
+pub(crate) mod search_domain;
 mod operator_guard;
 mod percentile;
 mod routing_domain;
@@ -448,6 +449,11 @@ pub fn dispatch(command: &str, matches: &ArgMatches) -> Option<ExitCode> {
                 Err(code) => return Some(code),
             };
             let dsn = std::env::var("ZKC_PG_DSN").ok();
+            // sB1a (ADR-0022 §四): kill switch / DSN fallback as the node-save pattern —
+            // the Python contract harness scripts/zkc_query.py IS this unit's original.
+            if sent_to_original("MCP_QUERY") || dsn.is_none() {
+                return Some(harness_fallback("scripts/zkc_query.py", "query", &args));
+            }
             search_sql::run("query", &args, dsn.as_deref())
         }
         "unit-mcp-rqlist" => {
@@ -534,6 +540,20 @@ pub fn dispatch(command: &str, matches: &ArgMatches) -> Option<ExitCode> {
                 return Some(harness_fallback("scripts/zkc_ingest.py", &name, &args));
             }
             ingest_domain::run(&name, &args, dsn.as_deref())
+        }
+        // sB1b (ADR-0022 §五 Open-1(b)): Rust provider transport for Ollama /api/embed.
+        // No DB, so not DSN-gated; base_url is an injected param (fake-Ollama in recording,
+        // real Ollama in production). Kill switch → zkc_embed_transport.py (calls the
+        // encoder.encode_texts oracle) for the double-evidence parity.
+        "unit-encoder-transport" => {
+            let (name, _raw, args) = match unit_args(matches) {
+                Ok(parsed) => parsed,
+                Err(code) => return Some(code),
+            };
+            if sent_to_original("ENCODER_TRANSPORT") {
+                return Some(harness_fallback("scripts/zkc_embed_transport.py", "embed", &args));
+            }
+            Some(encoder_transport::run(&name, &args))
         }
         crate::cli::ROOT => {
             if sent_to_original("METRICS_SNAPSHOT") {

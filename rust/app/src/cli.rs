@@ -38,6 +38,7 @@ pub const UNIT_COMMANDS: &[&str] = &[
     "unit-search-domain",
     "unit-routing-domain",
     "unit-ingest-domain",
+    "unit-encoder-transport",
 ];
 
 fn rest() -> Arg {

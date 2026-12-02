@@ -1,0 +1,4 @@
+bin.name = "metrics-snapshot"
+args = ["unit-encoder-transport", "embed", "[{\"text\":\"hello\",\"base_url\":\"http://127.0.0.1:55434\",\"model\":\"qwen3-embedding\",\"dim\":4096}]"]
+status.code = 0
+fs.sandbox = true
