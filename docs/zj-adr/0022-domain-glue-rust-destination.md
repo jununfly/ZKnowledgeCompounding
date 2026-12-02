@@ -32,9 +32,11 @@ ADR-0018 判定 search/ingest/routing「不能仅凭代价翻案，须先有可�
 | 层 | owner（本 ADR 后） | 生产现执行 | 依据 |
 |---|---|---|---|
 | provider 层（Ollama/encoder/tfidf 本体） | Python（单一实现，不迁） | Python | ADR-0021 §决策摘要 3 |
-| domain 胶合层（merge / 字段映射 / 入队决策） | **Rust（语义真相源）** | 仍 Python，至 §四 各片接线门达成 | 本 ADR 决策 1/4 |
+| domain 胶合层（merge / 字段映射 / 入队决策） | **Rust（语义真相源）** | **query 面已 Rust 执行**（sB1a `e26b0d4` + sB1b `96aa84b`：`mcp_stdio` zkc_query 走 `search_domain::mcp_query` Rust A-path，与录制单元**共函数**；sB1b 含 opt-in encoder 召回）；capture/ingest 面仍 Python，至 §四 sB2/sB3 门 | 本 ADR 决策 1/4 |
 | 存储访问层（SQL 读写面） | Rust | Rust（tk/rA 系列已收口） | ADR-0019 |
-| 前门 transport（MCP stdio / CLI / Web 壳） | 维持 0018 口径：MCP=Rust 前门；Web=Python transport 壳（Q2=C，非迁移对象） | 现网 | ADR-0018 §五 E 项 |
+| 前门 transport（MCP stdio / CLI / Web 壳） | 维持 0018 口径：MCP=Rust 前门；Web=Python transport 壳（Q2=C，非迁移对象） | MCP stdio `zkc_query` 已由 sB1 接线走 Rust A-path；`zkc_capture` 前门仍 not-ported 至 sB2；Web 壳维持 Python | ADR-0018 §五 E 项 |
+
+> **sB1 收口对账（2026-12-02）**：§四 sB1a（等价接线）+ sB1b（Open-1(b) encoder 召回首个载体）均已达成并入 main，`mcp_query` 前门生产执行体由 Python 近似单路转为 Rust A-path（语义真相源）。本矩阵 query 面「生产现执行」随之翻 Rust；**capture/ingest 面「代码能力 ≠ 生产接线」caveat 不变**（§七），至 sB2/sB3。
 
 ## 三、技术损益
 
@@ -52,6 +54,14 @@ ADR-0018 判定 search/ingest/routing「不能仅凭代价翻案，须先有可�
   - **sB1a 等价接线（无 provider 依赖）**：`zkc_query` 分派臂改接 `unit-search-domain::merge` 的 no-encoder 分支（sA1 `no-encoder` 录制 case 已在先钉住该路径），补 `private_claims` 拒绝分支 + 埋点载荷。DoD：新增 MCP query 录制 case（public 结构化命中 / private_claims 拒绝 / scope 默认）与 Python handlers 逐字节等价；`app replay` 100% / fallback 0%；kill switch + DSN 回落保留。
   **✅ 已收口（2026-12-02）**：`search_domain::mcp_query_denial` + `mcp_query`（merge **no-encoder 语义权威** + decay round-3/refs 自**原列**再投影防二次舍入；legacy `run_mcp_query` 已删）——`mcp_stdio` transport 臂与单元前门**共函数**，修复「拒绝分支仅在单元面成立」的线上缺口（冒烟实证：无 DSN 下 private_claims 返回 deny 体，先于 DB 闸；public 线体 == golden 且紧凑序列化与 `json.dumps` 默认逐字节一致）；`RUST_ANYTHING_UNIT_MCP_QUERY`/DSN-missing harness 真回退补齐；3 金标（缺省 limit-20 / 空 q 跳过 ILIKE / limit=0 钳制）。读码修正入册：拒绝埋点**非 wire 可观察面**（生产未接 audit sink，`_emit(None)` no-op）——0022 本条 DoD 的「埋点载荷」据此收窄为 deny 体本身。`app replay` 234→**237/237、fallback 0%**、`make test` 671 OK、`make mcp-gate` 6 OK、cargo 0 警告。设计与实证细节：`docs/plans/dp-driven/data-storage-domain/context-sB1.md`。
   - **sB1b 启用 encoder 召回（Open-1(b) 裁定首个载体）**：为 MCP `zkc_query` 引入 embedding 候选召回（768/nomic，`search()` 默认 column）——**新行为，非等价迁移**。DoD：§五 Open-1(b) transport 方案落地且以 cassette/故障注入 case 钉住；补 sA1 缺口面（维度配对错降级，degrade 字符串口径依 transport 设计拍板）；正确性由录制 case + 本地 fake Ollama 定义，不以「对 Python 现网等价」验收（该行为 Python MCP 现网不存在）。
+  **✅ 已收口（2026-12-02，commit `96aa84b` / PR #7 squash）**：§五 Open-1(b) 四项配套约束（①②③④）全部落地，dp-driven ticket 15–19 收口。逐项实证——
+  ① **transport**（约束④/R19）：`units/encoder_transport.rs::embed_once` **手写极简 HTTP/1.1 over `tokio::net`**（`Connection: close` 读至 EOF + 超时），仅给现有 tokio 增 `net`/`io-util`/`time` feature，**零新 crate**（不触 `test_r19_guard`），与 `db.rs` current-thread runtime 共 `block_on`；只 POST `/api/embed`（`{model,input}`，`encoder.py:54` 同款形状）。
+  ② **no-proxy**（约束②）：`TcpStream` 直连 base_url、绝不读 env `http_proxy`，对齐 `encoder.py:30` no-proxy opener；`routing.py:83/:105` 的 env-proxy 同源隐患**不在本票范围**，入册交 sB2。
+  ③ **degrade 混合口径**（约束③）：条数/维度不符**镜像 `encoder.py:67/72` 模板字面**（纯 string format，与 oracle 逐字节等价）；网络/连接失败/超时/非 http/非 200 发**固定字面量** `embed 调用失败: transport error`（urllib 错误串环境相关、本就不可录制钉死 → 规范化并落文档）；降级只写 `degraded=true`+`degrade_reason`、绝不抛异常（承 sA1）。MCP 信封仅出 `degraded` 布尔、不出 `degrade_reason`（与 `handlers.py:94` `result["degraded"]` 一致）。
+  ④ **cassette 钉法**（约束①）：`scripts/fake_ollama.py`（确定性 `/api/embed`，`--lead`/`--count`/`--dim` 变体做故障注入）+ `scripts/zkc_embed_transport.py`（Python oracle）；kill switch `RUST_ANYTHING_UNIT_ENCODER_TRANSPORT=original` → oracle 双证据、`RUST_ANYTHING_MCP_ENCODER=off` → 退「无 encoder 结构化单路」（实测与纯 no-encoder 查询字节等价）。
+  **接线（单真相源）**：`search_domain::mcp_query` 经 **opt-in** `encoder` 入参调 transport，产 `encoder_vector`/`encoder_fail` 喂既有 `run_merge` embedding 分支——**只供数据、不动胶合**（context-sB1.md §41）；无 `encoder` 键 ⇒ sB1a 原路径 ⇒ **既有 8 项 `unit-mcp-query-*` 金标逐字节不变**（replay 实证无回归）。
+  **金标 8 项**：`unit-encoder-transport-{embed-768,dim-mismatch,count-mismatch,dim-pairing,conn-refused}` + `unit-mcp-query-{embed-happy,embed-degraded,encoder-off}`。补 sA1 缺口面 = `dim-pairing`（列 4096 vs encoder 768 → 维度校验降级、不静默混用）。
+  **门实跑**：`cargo build` 0 警告、`cargo test` 6/6（含列配对错）、`app replay` 237→**245/245、fallback 0%**、`make test` 671 OK；happy/dim/count/pairing 四类 Rust↔Python oracle **逐字节等价**，conn-refused **有意分歧**（③）。设计与实证细节：`docs/plans/dp-driven/data-storage-domain/context-sB1b.md`。**sB1 至此全链达成**（sB1a `e26b0d4` + sB1b `96aa84b`），dp-driven `complete-check` = is_complete。
 - **sB2 `zkc_capture` success path 接线（撤 not-ported）**：现状 `mcp_stdio.rs:309-331` 仅复刻 pre-ingest 校验，成功路显式报「ingest path not ported（uuid4/now/Ollama — Q5 write boundary）」。本 ADR 后该阻塞的**录制可证部分已消解**（sA3），生产期 uuid4/now 由 Rust 侧直接生成（随机性/时钟是录制期命题，非生产障碍）。DoD：Open-1 拍板并落地 Ollama decision + 词法预测 + encoder 向量供给；补 sA2/sA3 缺口面（abstain-disagree / llm-only 及对应 ingest 后果）；三条主分支（commit-static / commit-dynamic / vague-enqueue）的 MCP 端到端 case 过 `app replay`；0019 §四 第 4 条同款退路与移除触发器条款适用。
 - **sB3 Web capture 入口处置**：`web/app.py:20/:103` 现调 Python `ingest_with_routing`，属 Q2=C 非迁移对象——翻案后该路径成为**已翻面的胶合层的现网执行体**。处置选项见 Open-2，未拍板前 web 维持现网运行，由 `make test` 钉住其与 Rust owner 的语义不漂移。
 - 每片通用门：`app replay` 100% / fallback 0%、`make test` 671 OK、stdout+effects 双证、回退字节等价。
@@ -60,6 +70,7 @@ ADR-0018 判定 search/ingest/routing「不能仅凭代价翻案，须先有可�
 
 - **Open-1 provider 出参的**生产**供给拓扑**：**已拍板 = (b) Rust 实现 provider transport（zj 2026-12-02）**。由此对本 ADR §决策摘要 2① 及 ADR-0021 §决策摘要 3 做如下**字面修订**：provider 层分两段——**transport 段**（Ollama `/api/tags`·`/api/chat` 与 encoder `/api/embed` 的 HTTP 调用、词法语料装载与 fit 调用装配）**可由 Rust 实现，接线片完成后即为生产 owner**；**采样语义段**（模型输出之非确定性、temperature）仍**不做等价主张**，录制期 oracle 仍由 Python canned 注入承担（0021 §二 录制纪律原样不变）。「provider 本体永久不迁」自此收窄为「**采样等价与 oracle 角色**永久不迁」。
   拍板接受的配套代价（入册为约束）：① transport 进入生产证明面——须以 cassette / 本地 fake Ollama / 故障注入 case 钉住；② Python 侧两套代理姿势不一致（encoder no-proxy opener vs `routing.py:83/:105` 裸 `urlopen` 随 env 代理），Rust 统一姿势由 sB1b 设计票定并落文档；③ `degrade_reason` 现为 `str(urllib 错误)` 字节串，Rust transport 的错误字符串口径在 sB1b 验收前须定；④ HTTP 客户端为新增依赖，选型须守 R19「依赖最少」并与 `db.rs` current-thread runtime 相处。落档：方案 (a) Python 薄适配器（原推荐，优势为零改判）与 (c) 递延**被否**。
+  **✅ 四条约束已随 sB1b 落地（2026-12-02，commit `96aa84b`，§四 sB1b 同款实证）**：① cassette/故障注入 = `scripts/fake_ollama.py` + `unit-encoder-transport-*` 金标；② 代理姿势定稿 = query 侧 transport 统一 **no-proxy**（对齐 `encoder.py:30`），`routing.py` env-proxy 隐患**转记 sB2**（capture 侧 `/api/chat` 接线时同治）；③ degrade 口径定稿 = **混合口径**（条数/维度不符镜像 oracle 字面、网络失败发固定字面量 `embed 调用失败: transport error`）；④ HTTP 客户端选型 = **手写极简 HTTP/1.1 over `tokio::net`**，零新 crate、仅 tokio feature，与 `db.rs` current-thread runtime 共 `block_on`——守 R19、`test_r19_guard` 未触。`zkc_query` 的 MCP tool schema 暴露 `encoder` 入参属 transport 壳后续项（opt-in，未暴露前现网行为不变）。
 - **Open-2 Web capture 写入口**：(i) 豁免留痕（web=transport 壳，Python 执行体由 `make test` 守卫）/ (ii) web 改经 Rust 前门 / (iii) 写入口收敛 MCP、web 保读面。
 - **Open-3 补录面清单**：§决策摘要 4 所列分支，逐片接线前的最低录制覆盖面与是否引入 fuzz 对照，随各 sB 片开票时定。
 
@@ -75,9 +86,9 @@ ADR-0018 判定 search/ingest/routing「不能仅凭代价翻案，须先有可�
 
 ## 七、诚实边界（本 ADR 不冒充的事）
 
-- 本 ADR **定 Destination，不代表生产已接线**：sB1–sB3 均未开工；「代码能力 ≠ 生产接线」caveat（0018 §三）不变——现网 capture/query 实际语义仍由 Python 链与近似前门承担。
+- 本 ADR **定 Destination，逐片才接生产**：**sB1 已收口接线**（`mcp_stdio` zkc_query 走 Rust `mcp_query` A-path，含 sB1b opt-in encoder 召回；§四 ✅）；**sB2/sB3 未开工**——「代码能力 ≠ 生产接线」caveat（0018 §三）对 **capture 面**仍成立：现网 capture/ingest 语义仍由 Python 链承担，前门 capture 仍 not-ported 至 sB2。
 - 不主张「Rust 与 Python 对真模型输入等价」——该命题无定义（0021 §五原样继承）；等价主张仅覆盖「给定同一 provider 输出的胶合层」。
-- 前门 `zkc_query` 现状与 Python 全量 search 的语义差异（§四 sB1）在本文档时点**未被任何 case 钉住为等价**——它是已记录的前门缺口，本 ADR 不假装三片证据覆盖了它。
+- **sB1a 已把前门 `zkc_query` 的 structured 面与 Python `handlers` 逐字节钉为等价**（§四 sB1a ✅：deny 体 + 3 金标 + 既有 6 项逐字节不变）——原「未被任何 case 钉住」的前门缺口在**等价接线层已闭合**。sB1b 的 embedding 召回是**有意新行为**（Python MCP 现网不存在该面），依 §四 sB1b DoD「不以对 Python 现网等价验收」，其正确性由 `unit-encoder-transport-*` / fake-Ollama 金标 + 故障注入定义——**既非遗留缺口、也不主张对真模型输入的 Rust↔Python 等价**（承本节第二条与 0021 §五）。
 - provider 层、Web transport 壳、`size`/迁移执行器等 benefit-gated 部件的归属判定均不变。
 - 若 zj 拍板不翻（维持 0018 原口径），本 ADR 作废留档，三片证据仍以 0021 §三 ✅ 口径存世，不产生任何代码动作。
 
