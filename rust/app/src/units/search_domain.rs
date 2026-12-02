@@ -122,3 +122,112 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process
         Err(e) => Some(crate::units::fail(e)),
     }
 }
+
+// ── sB1a (ADR-0022 §四): MCP `zkc_query` transport surface, single truth source ──────────
+// Both the real MCP stdio server (mcp_stdio.rs) and the recorded unit front door
+// (search_sql.rs::run "query") go through the two functions below — the transport
+// can no longer diverge from the recorded A-path.
+
+/// `private_claims` denial: precedes ANY DB access, mirroring `handlers.py:69-73`
+/// (the guard runs before `store_provider()`). Body keys/order are the query-5
+/// golden; reason string is recorded-literal. Audit is NOT a wire surface here:
+/// the production Python server wires no audit_sink, so `_emit(None,…)` is a no-op
+/// (`handlers.py:27-33`) — the denial body is the whole contract.
+pub(crate) fn mcp_query_denial(p: &Value) -> Option<Value> {
+    let scope = p.get("scope").and_then(Value::as_str).unwrap_or("public");
+    if scope != "private_claims" {
+        return None;
+    }
+    Some(json!({
+        "denied": true, "items": [], "scope": scope,
+        "reason": "私人 claim 默认脱敏；未获显式授权不返回隐私字段", // recorded-literal: handlers.py
+    }))
+}
+
+/// `zkc_query` handler payload: semantic authority = `run_merge` NO-ENCODER branch
+/// (encoder absent ⇒ embedding skipped, degraded=false — exactly `search.py:63` and
+/// the `zkc_query.py` 刻意约束), then the MCP projection layer:
+/// - `limit` defaults to 20 (handler contract `arguments.get("limit", 20)`; merge/run_query
+///   default 50 is the DOMAIN contract — the wrapper owns the surface default),
+///   pre-clamped like `pg.py:232` `max(1, int(limit))`;
+/// - items: node_id/title/track from hits, but decay_score round-3 and evidence_refs are
+///   RE-PROJECTED FROM THE RAW COLUMN (never from the hits' round-4 rendering — double
+///   rounding would diverge on e.g. 0.1234567f32); refs subquery text is the sA-era
+///   `run_mcp_query` recorded-literal;
+/// - envelope order items,count,scope,degraded,privacy (serde Map is insertion-ordered:
+///   the goldens start with node_id, not alphabetically).
+pub(crate) async fn mcp_query(dsn: &str, p: &Value) -> Result<Value, String> {
+    let limit = p
+        .get("limit")
+        .and_then(Value::as_f64)
+        .map(|x| json!(x.max(1.0) as i64))
+        .unwrap_or(json!(20)); // recorded-literal: handlers.py limit default
+    let merged = run_merge(
+        dsn,
+        &json!({
+            "q": p.get("query").cloned().unwrap_or(Value::Null),
+            "limit": limit,
+            "include_archived": false,
+        }),
+    )
+    .await?;
+    let hits = merged.get("hits").and_then(Value::as_array).cloned().unwrap_or_default();
+    let degraded = merged.get("degraded").cloned().unwrap_or(json!(false));
+
+    let ids: Vec<String> = hits
+        .iter()
+        .filter_map(|h| h.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let mut proj: Vec<(String, f64, Vec<String>)> = Vec::new();
+    if !ids.is_empty() {
+        let pool = crate::db::acquire(dsn).await?;
+        let rows = sqlx::query(
+            "SELECT id::text AS node_id, round(COALESCE(decay_score, 0)::numeric, 3)::float8 AS decay, \
+             ARRAY(SELECT DISTINCT e FROM (SELECT unnest(mc.evidence_refs::text[]) AS e \
+                   FROM public.meta_claim mc WHERE n.id = ANY(mc.evidence_refs)) t ORDER BY e) AS refs \
+             FROM public.node n WHERE n.id::text = ANY($1)",
+        )
+        .bind(&ids)
+        .fetch_all(&pool)
+        .await
+        .map_err(|e| format!("mcp query projection: {e}"))?;
+        proj = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.get::<String, _>("node_id"),
+                    r.get::<f64, _>("decay"),
+                    r.get::<Vec<String>, _>("refs"),
+                )
+            })
+            .collect();
+    }
+
+    let items: Vec<Value> = hits
+        .iter()
+        .map(|h| {
+            let id = h.get("id").and_then(Value::as_str).unwrap_or_default();
+            let (decay, refs) = proj
+                .iter()
+                .find(|(k, ..)| k == id)
+                .map(|(_, d, r)| (*d, r.clone()))
+                .unwrap_or((0.0, Vec::new()));
+            let mut o = Map::new();
+            o.insert("node_id".into(), json!(id));
+            o.insert("title".into(), h.get("title").cloned().unwrap_or(Value::Null));
+            o.insert("track".into(), h.get("track").cloned().unwrap_or(Value::Null));
+            o.insert("decay_score".into(), json!(decay));
+            o.insert("source".into(), h.get("source").cloned().unwrap_or_else(|| json!("structured")));
+            o.insert("evidence_refs".into(), json!(refs));
+            Value::Object(o)
+        })
+        .collect();
+
+    Ok(json!({
+        "items": items,
+        "count": items.len(),
+        "scope": p.get("scope").and_then(Value::as_str).unwrap_or("public"),
+        "degraded": degraded,
+        "privacy": "node.content / meta_claim.statement 不出现在响应体", // recorded-literal: handlers.py
+    }))
+}

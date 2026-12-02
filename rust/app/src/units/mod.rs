@@ -26,7 +26,7 @@ mod mcp_exposure;
 mod metrics_report;
 mod node_save;
 mod orchestrate;
-mod search_domain;
+pub(crate) mod search_domain;
 mod operator_guard;
 mod percentile;
 mod routing_domain;
@@ -448,6 +448,11 @@ pub fn dispatch(command: &str, matches: &ArgMatches) -> Option<ExitCode> {
                 Err(code) => return Some(code),
             };
             let dsn = std::env::var("ZKC_PG_DSN").ok();
+            // sB1a (ADR-0022 §四): kill switch / DSN fallback as the node-save pattern —
+            // the Python contract harness scripts/zkc_query.py IS this unit's original.
+            if sent_to_original("MCP_QUERY") || dsn.is_none() {
+                return Some(harness_fallback("scripts/zkc_query.py", "query", &args));
+            }
             search_sql::run("query", &args, dsn.as_deref())
         }
         "unit-mcp-rqlist" => {

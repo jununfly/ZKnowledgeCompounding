@@ -280,18 +280,19 @@ fn call_tool(name: &str, arguments: &Value, dsn: Option<&str>) -> Outcome {
     if let Some(problem) = tool_schema(name).and_then(|s| validate_arguments(&s, arguments)) {
         return Outcome::Result(tool_result(format!("参数校验失败：{problem}"), true));
     }
+    // sB1a (ADR-0022 §四): private_claims denial precedes DB access — the Python handler
+    // checks scope BEFORE store_provider() (handlers.py:69-73), so a denied call needs no
+    // PG. Single truth source with the recorded unit via search_domain::mcp_query_denial.
+    if name == "zkc_query" {
+        if let Some(denied) = crate::units::search_domain::mcp_query_denial(arguments) {
+            return Outcome::Result(tool_result(py_json(&denied), false));
+        }
+    }
     let Some(dsn) = dsn else {
         return Outcome::Result(tool_result("handler 执行失败：RuntimeError: ZKC_PG_DSN not set".into(), true));
     };
     let result: Result<Value, String> = match name {
-        "zkc_query" => {
-            let scope = arguments.get("scope").and_then(Value::as_str).unwrap_or("public").to_string();
-            crate::db::block_on(crate::units::search_sql::run_mcp_query(dsn, arguments)).map(|items| {
-                let count = items.len();
-                json!({"items": items, "count": count, "scope": scope, "degraded": false,
-                       "privacy": "node.content / meta_claim.statement 不出现在响应体"})
-            })
-        }
+        "zkc_query" => crate::db::block_on(crate::units::search_domain::mcp_query(dsn, arguments)),
         "zkc_review_queue_list" => crate::db::block_on(crate::units::search_sql::run_rqlist(dsn, arguments))
             .map(|items| {
                 let count = items.len();

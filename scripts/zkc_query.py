@@ -32,6 +32,9 @@ from zkc.repository import get_storage
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="ZKC zkc_query handler 契约（JSON）")
+    # sB1a (ADR-0022 §四): harness_fallback protocol passes --mode; this harness only
+    # implements the `query` surface (one handler, one mode).
+    ap.add_argument("--mode", default="query", choices=["query"])
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--storage", default=None)
     ap.add_argument("--query", required=True)
