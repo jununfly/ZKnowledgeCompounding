@@ -40,7 +40,8 @@
         "properties": {
           "query": {"type": "string"},
           "limit": {"type": "integer", "minimum": 1, "maximum": 50},
-          "scope": {"type": "string", "enum": ["public", "private_claims"]}
+          "scope": {"type": "string", "enum": ["public", "private_claims"]},
+          "encoder": {"type": "object", "properties": {"base_url": {"type": "string"}, "model": {"type": "string"}, "dim": {"type": "integer", "minimum": 1}, "column": {"type": "string", "enum": ["embedding", "embedding_4096"]}, "k": {"type": "integer", "minimum": 1}, "timeout": {"type": "number"}}}
         },
         "required": ["query"]
       }
