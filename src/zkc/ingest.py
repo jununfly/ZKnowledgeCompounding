@@ -11,7 +11,7 @@ seam 可替换性（Pg ↔ 内存 fake）在业务层之上依然成立。
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -41,7 +41,7 @@ def ingest_node(
         title=title,
         content=content,
         track=track,
-        valid_from=valid_from or datetime.now(),
+        valid_from=valid_from or datetime.now(timezone.utc),
         embedding=embedding,
         routing_confidence=routing_confidence,
     )
@@ -130,7 +130,7 @@ def ingest_with_routing(
         title=title,
         content=content,
         track=result.track,
-        valid_from=valid_from or datetime.now(),
+        valid_from=valid_from or datetime.now(timezone.utc),
         embedding=embedding,
         routing_confidence=result.llm_conf if result.track != routing.VAGUE else None,
     )

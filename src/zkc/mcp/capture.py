@@ -81,6 +81,13 @@ def capture_documents(
             audit_sink(event, fields)
 
     now = datetime.now(timezone.utc)
+    # 全量预校验（拒绝在先、零写入）：对齐 Rust 前门 capture_domain.rs 逐 doc
+    # pre-ingest 校验语义——多 doc 混入空 title 时同样「前几条已入库后才撞错」的
+    # 惰性校验分歧已在 ADR-0022 §七余留清单消除（2026-12-03）。
+    for doc in documents:
+        if not (doc.get("title") or "").strip():
+            raise ValueError("每条 document 必须带非空 title")
+
     items: List[Dict[str, Any]] = []
     untrusted_items = 0
     all_markers: set = set()
