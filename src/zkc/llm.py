@@ -28,6 +28,11 @@ DEFAULT_OLLAMA_URL = "http://localhost:11434"
 DEFAULT_DISTILL_MODEL = "qwen3.5:4b-mlx"  # 实现计划 §2 蒸馏默认档；4B 实证稳定
 DEFAULT_NUM_CTX = 8192                    # 铁律②：钉死，防 256K 默认加载爬行
 
+# no-proxy opener（余留清单 #1 同治，对齐 routing.py:57 / encoder.py:30）：
+# Ollama 是 localhost 明文服务，绝不读 env http_proxy——否则 Clash 等代理下
+# 蒸馏对话/探活会挂起。不 install_opener，避免污染全局 urllib 行为。
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 
 def ollama_chat(
     url: str,
@@ -61,7 +66,7 @@ def ollama_chat(
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _OPENER.open(req, timeout=timeout) as resp:
         data = json.loads(resp.read())
     return str(data.get("message", {}).get("content", ""))
 
@@ -70,7 +75,7 @@ def ollama_reachable(url: str = DEFAULT_OLLAMA_URL, timeout: float = 3.0) -> boo
     """GET /api/tags 探活（与 routing.OllamaClient.health 同语义，独立实现避免耦合）。"""
     try:
         req = urllib.request.Request(url.rstrip("/") + "/api/tags")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _OPENER.open(req, timeout=timeout) as resp:
             return resp.status == 200
     except (urllib.error.URLError, OSError):
         return False

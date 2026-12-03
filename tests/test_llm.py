@@ -1,6 +1,7 @@
 """zkc/llm 单测：真实 Ollama 接线的三条铁律编码为测试。
 
-不依赖真实 Ollama：patch urllib.request.urlopen 捕获请求体，验证 payload 构造。
+不依赖真实 Ollama：patch zkc.llm._OPENER（模块级 no-proxy opener，余留清单 #1
+同治后成为唯一出网 seam）捕获请求体，验证 payload 构造。
 铁律（跨源 dogfood 定位 + spike-10 记录）：
   ① 只走原生 /api/chat + format:"json"，绝不用 /v1+response_format（qwen3.5-mlx 挂死）；
   ② 每次调用 think=False + num_ctx=8192（防 256K 默认加载爬行）；
@@ -11,10 +12,10 @@ from __future__ import annotations
 import io
 import json
 import unittest
-import urllib.request
 from unittest import mock
 
 from zkc import tuning
+from zkc import llm as llm_mod
 from zkc.llm import (
     DEFAULT_NUM_CTX, ollama_chat, ollama_reachable, make_distill_llm,
 )
@@ -38,7 +39,8 @@ class OllamaChatPayloadTest(unittest.TestCase):
             captured["payload"] = json.loads(req.data.decode())
             return _FakeResp(b'{"message": {"content": "{\\"ok\\": true}"}}')
 
-        with mock.patch.object(urllib.request, "urlopen", fake_urlopen):
+        with mock.patch.object(llm_mod, "_OPENER",
+                               mock.Mock(open=mock.Mock(side_effect=fake_urlopen))):
             out = ollama_chat("http://localhost:11434/", "m1", "PROMPT", **kwargs)
         return captured, out
 
@@ -82,7 +84,8 @@ class MakeDistillLLMTest(unittest.TestCase):
             return _FakeResp(b'{"message": {"content": "{}"}}')
 
         captured = {}
-        with mock.patch.object(urllib.request, "urlopen", fake_urlopen):
+        with mock.patch.object(llm_mod, "_OPENER",
+                               mock.Mock(open=mock.Mock(side_effect=fake_urlopen))):
             raw = llm("hi")
         self.assertEqual(raw, "{}")
         self.assertEqual(captured["payload"]["model"], "m-test")
@@ -93,7 +96,8 @@ class MakeDistillLLMTest(unittest.TestCase):
         def boom(req, timeout=None):
             raise OSError("down")
 
-        with mock.patch.object(urllib.request, "urlopen", boom):
+        with mock.patch.object(llm_mod, "_OPENER",
+                               mock.Mock(open=mock.Mock(side_effect=boom))):
             self.assertFalse(ollama_reachable("http://x:1"))
 
 
