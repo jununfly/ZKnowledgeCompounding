@@ -1,6 +1,7 @@
 //! Python bindings for `spikes/spike-29-search-embedding/pure_bridge.py`: generated from the signatures in `port.rs` by rust-anything.
 //! Regenerate with `rust-anything refresh` after changing them.
 
+#![cfg_attr(not(feature = "python"), allow(dead_code))]
 #![allow(clippy::too_many_arguments)]
 
 use pyo3::prelude::*;
@@ -97,6 +98,7 @@ fn search_embedding_knn(
         .and_then(|v| crate::pyconv::ToPy::to_py(&v, py))
 }
 
+#[cfg(feature = "python")]
 #[pymodule]
 #[pyo3(name = "_native")]
 fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {

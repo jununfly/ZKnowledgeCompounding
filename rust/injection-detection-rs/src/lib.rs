@@ -1,6 +1,7 @@
 //! Python bindings for `spikes/spike-20-injection-detection/pure_bridge.py`: generated from the signatures in `port.rs` by rust-anything.
 //! Regenerate with `rust-anything refresh` after changing them.
 
+#![cfg_attr(not(feature = "python"), allow(dead_code))]
 #![allow(clippy::too_many_arguments)]
 
 use pyo3::prelude::*;
@@ -80,6 +81,7 @@ fn detect_injection_markers(py: Python<'_>, text: Bound<'_, PyAny>) -> PyResult<
         .and_then(|v| crate::pyconv::ToPy::to_py(&v, py))
 }
 
+#[cfg(feature = "python")]
 #[pymodule]
 #[pyo3(name = "_native")]
 fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {

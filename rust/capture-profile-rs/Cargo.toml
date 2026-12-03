@@ -9,6 +9,10 @@ description = "Rust port of `spikes/spike-26-capture-profile/pure_bridge.py`, ge
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["python"]
+python = []
+
 [dependencies]
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"] }
 serde = "1"

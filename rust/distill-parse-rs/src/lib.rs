@@ -1,6 +1,7 @@
 //! Python bindings for `spikes/spike-17-distill-parse/pure_bridge.py`: generated from the signatures in `port.rs` by rust-anything.
 //! Regenerate with `rust-anything refresh` after changing them.
 
+#![cfg_attr(not(feature = "python"), allow(dead_code))]
 #![allow(clippy::too_many_arguments)]
 
 use pyo3::prelude::*;
@@ -141,6 +142,7 @@ fn validate_result(py: Python<'_>, result: Bound<'_, PyAny>) -> PyResult<Py<PyAn
         .and_then(|v| crate::pyconv::ToPy::to_py(&v, py))
 }
 
+#[cfg(feature = "python")]
 #[pymodule]
 #[pyo3(name = "_native")]
 fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {

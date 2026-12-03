@@ -1,6 +1,7 @@
 //! Python bindings for `spikes/spike-06-context-assembly/pure_bridge.py`: generated from the signatures in `port.rs` by rust-anything.
 //! Regenerate with `rust-anything refresh` after changing them.
 
+#![cfg_attr(not(feature = "python"), allow(dead_code))]
 #![allow(clippy::too_many_arguments)]
 
 use pyo3::prelude::*;
@@ -83,6 +84,7 @@ fn fallback_name(member_texts: Vec<String>, n_members: i64) -> PyResult<String> 
     fallback_name_inner(member_texts, n_members).map_err(error)
 }
 
+#[cfg(feature = "python")]
 #[pymodule]
 #[pyo3(name = "_native")]
 fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {

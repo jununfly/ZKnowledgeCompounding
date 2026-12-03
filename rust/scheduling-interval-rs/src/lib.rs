@@ -1,6 +1,7 @@
 //! Python bindings for `spikes/spike-09-review-interval/pure_bridge.py`: generated from the signatures in `port.rs` by rust-anything.
 //! Regenerate with `rust-anything refresh` after changing them.
 
+#![cfg_attr(not(feature = "python"), allow(dead_code))]
 #![allow(clippy::too_many_arguments)]
 
 use pyo3::prelude::*;
@@ -184,6 +185,7 @@ fn l2_target(budget: Option<f64>, confidence: String) -> PyResult<Option<f64>> {
     l2_target_inner(budget, confidence).map_err(error)
 }
 
+#[cfg(feature = "python")]
 #[pymodule]
 #[pyo3(name = "_native")]
 fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {

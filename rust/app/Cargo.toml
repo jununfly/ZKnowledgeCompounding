@@ -14,25 +14,25 @@ clap = "4"
 serde_json = { version = "1", features = ["preserve_order"] }
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-none"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] } # net/io-util/time: sB1b /api/embed transport (ADR-0022 §五 Open-1(b), R19 — feature flags on the existing tokio, zero new crate)
-zkc-transport-rs = { path = "../transport-rs" }
-zkc-context-pure-rs = { path = "../context-pure-rs" }
-zkc-expiry-pure-rs = { path = "../expiry-pure-rs" }
-zkc-scheduling-interval-rs = { path = "../scheduling-interval-rs" }
-zkc-faithfulness-rubric-rs = { path = "../faithfulness-rubric-rs" }
-zkc-routing-tfidf-rs = { path = "../routing-tfidf-rs" }
-cross-source-rs = { path = "../cross-source-rs" }
-distill-parse-rs = { path = "../distill-parse-rs" }
-r14-judgment-rs = { path = "../r14-judgment-rs" }
-artifact-shaping-rs = { path = "../artifact-shaping-rs" }
-injection-detection-rs = { path = "../injection-detection-rs" }
-percentile-rs = { path = "../percentile-rs" }
-operator-guard-rs = { path = "../operator-guard-rs" }
-telemetry-validation-rs = { path = "../telemetry-validation-rs" }
-schedule-render-rs = { path = "../schedule-render-rs" }
-review-gate-rs = { path = "../review-gate-rs" }
-capture-profile-rs = { path = "../capture-profile-rs" }
-mcp-exposure-rs = { path = "../mcp-exposure-rs" }
-search-structured-rs = { path = "../search-structured-rs" }
-search-embedding-rs = { path = "../search-embedding-rs" }
+zkc-transport-rs = { path = "../transport-rs", default-features = false }
+zkc-context-pure-rs = { path = "../context-pure-rs", default-features = false }
+zkc-expiry-pure-rs = { path = "../expiry-pure-rs", default-features = false }
+zkc-scheduling-interval-rs = { path = "../scheduling-interval-rs", default-features = false }
+zkc-faithfulness-rubric-rs = { path = "../faithfulness-rubric-rs", default-features = false }
+zkc-routing-tfidf-rs = { path = "../routing-tfidf-rs", default-features = false }
+cross-source-rs = { path = "../cross-source-rs", default-features = false }
+distill-parse-rs = { path = "../distill-parse-rs", default-features = false }
+r14-judgment-rs = { path = "../r14-judgment-rs", default-features = false }
+artifact-shaping-rs = { path = "../artifact-shaping-rs", default-features = false }
+injection-detection-rs = { path = "../injection-detection-rs", default-features = false }
+percentile-rs = { path = "../percentile-rs", default-features = false }
+operator-guard-rs = { path = "../operator-guard-rs", default-features = false }
+telemetry-validation-rs = { path = "../telemetry-validation-rs", default-features = false }
+schedule-render-rs = { path = "../schedule-render-rs", default-features = false }
+review-gate-rs = { path = "../review-gate-rs", default-features = false }
+capture-profile-rs = { path = "../capture-profile-rs", default-features = false }
+mcp-exposure-rs = { path = "../mcp-exposure-rs", default-features = false }
+search-structured-rs = { path = "../search-structured-rs", default-features = false }
+search-embedding-rs = { path = "../search-embedding-rs", default-features = false }
 
 [workspace]
