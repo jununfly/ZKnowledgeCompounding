@@ -19,6 +19,11 @@
   sB1c `51dbeed`/PR#9 · sB2 `7e06b8d` · sB3 `8814ab5`。
 - 终局门：`app replay` **250/250、fallback 0%** · `make test` **684 OK**（skipped 3 = 环境门控 e2e）·
   cargo 15/15、0 警告。
+- 完整 closeout 快照原件旁置留存（守 §5.2 closeout 后置条件）：
+  [`data-storage-domain-process-summary-2026-12-02.md`](data-storage-domain-process-summary-2026-12-02.md)
+  （tasks/blocks/derived/parent 全表）·
+  [`data-storage-domain-metrics-2026-12-02.md`](data-storage-domain-metrics-2026-12-02.md)
+  （§9 五指标 + 事件计数 + 图概览）。
 
 ## sA2 · routing 双信号 merge（CONTEXT.md）
 
