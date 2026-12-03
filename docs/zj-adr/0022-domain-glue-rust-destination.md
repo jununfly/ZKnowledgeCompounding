@@ -48,6 +48,8 @@ ADR-0018 判定 search/ingest/routing「不能仅凭代价翻案，须先有可�
 > 5. **D2（Rust 前门不发 audit）——维持有意分歧**：协议面无差异；若后续接 audit sink 须回补（本条不变）。
 > 6. **kill-switch 移除评估——条款未触发**：`WEB_CAPTURE`/`MCP_CAPTURE`/`MCP_ENCODER` 三阀维持；0019 §四 D 触发器（生产 Rust 数据路径稳定 ≥30 天，sB3 落地 2026-12-02）未到期，到期另行评估。
 > 对应门实跑见收口当日 `make test` / `cargo test` / `app replay` 记录；本条不改动 §四已收口实证。
+>
+> **CI full job 红灯修复对账（2026-12-03，commit `978673b`）**：sB3（ticket:27）新增的 CI step `Web capture Rust front e2e` 是 CI **首次在 Linux runner 链接 `metrics-snapshot`**（此前 replay 属本地门，不在 CI），曝光了潜伏链接缺陷——20 个被 bin 以 rlib 链接的 crate 各自定义同名 `#[pymodule] _native`（`PyInit__native`，供各自 python face 的 cdylib 用），Linux lld 将 ≥2 个 pymodule object 拉进同一二进制即报 duplicate symbol；macOS 链接器不拉未引用 archive member，故本机门一直绿、CI 连红四票（自 sB3 `8814ab5` 起）。**修复口径**：pymodule 门控在 default-on 的 `python` feature 后（各 crate `[features] default=["python"]` + `#[cfg(feature="python")] native_module`；`rust/app` 依赖统一 `default-features=false` → bin 链接面零 pymodule；lib.rs 顶部条件 `allow(dead_code)` 仅 python off 时生效）——**python face 行为与产物零变化**（实证：cdylib 仍导出 `PyInit__native`）。**入册教训**：① Rust bin 与 python face 共用 crate 时，`#[pymodule]` 是 cdylib 专属面，bin 链接必须显式排除，不得依赖链接器行为差异；② 「本机 macOS 门绿」不能替代 Linux CI 链接验证——Rust 链接门（replay/e2e）自此起 CI 必跑（sB3 已达成）。门实跑：cargo build 0 警告 / cargo test 15/15 / replay 250/250 fallback 0% / make test 690 OK / mcp-gate OK；CI `47049393606` 6 job 全绿。
 
 ## 三、技术损益
 
