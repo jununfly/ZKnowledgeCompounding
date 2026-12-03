@@ -6,7 +6,7 @@ status: accepted
 # ADR-0022 · domain 胶合层 Destination 正式转 Rust（局部取代 ADR-0018「工具编码永久留 Python」）
 
 日期：2026-12-02
-状态：已接受（zj 2026-12-02 拍板翻案；Open-1/2/3 未拍板，留待各接线片前另定；§六 连带回填已同日执行）。本 ADR 兑现 [ADR-0021](0021-domain-recording-seam-design.md) §五 预留的「另立 ADR」入口：三片（sA1/sA2/sA3）已于 2026-12-01 全部双证据收口，翻案条件成立。**翻 Destination ≠ 已接生产**——生产接线仍逐片受 §四 门约束，接线前的实质拓扑选择列 §五 开放决策。
+状态：已接受（zj 2026-12-02 拍板翻案；Open-1/2 已拍板并随 sB 片落地、Open-3 已于 2026-12-03 收口；§六 连带回填已同日执行）。本 ADR 兑现 [ADR-0021](0021-domain-recording-seam-design.md) §五 预留的「另立 ADR」入口：三片（sA1/sA2/sA3）已于 2026-12-01 全部双证据收口，翻案条件成立。**翻 Destination ≠ 已接生产**——生产接线仍逐片受 §四 门约束，接线前的实质拓扑选择列 §五 开放决策。
 
 ## 决策摘要（现行权威）
 
@@ -39,6 +39,15 @@ ADR-0018 判定 search/ingest/routing「不能仅凭代价翻案，须先有可�
 > **sB1 收口对账（2026-12-02）**：§四 sB1a（等价接线）+ sB1b（Open-1(b) encoder 召回首个载体）均已达成并入 main，`mcp_query` 前门生产执行体由 Python 近似单路转为 Rust A-path（语义真相源）。本矩阵 query 面「生产现执行」随之翻 Rust；**capture/ingest 面「代码能力 ≠ 生产接线」caveat 不变**（§七），至 sB2/sB3。
 >
 > **sB2 收口对账（2026-12-02）**：§四 sB2 已达成（`zkc_capture` success path 接线撤 not-ported + `routing.py` env-proxy 同治，replay 250/250 / fallback 0%、`make test` 674 OK、三案 rust==oracle 字节等价；双退路实测）。capture 面生产执行体翻 Rust；**「代码能力 ≠ 生产接线」caveat 仅对 Web ingest 面（sB3 / Open-2）维持**。语料 `docs/plans/dp-driven/data-storage-domain/context-sB2.md`。
+>
+> **余留清单收口对账（2026-12-03，全项处置）**：
+> 1. **`llm.py:64/:73` env-proxy 同源隐患——✅ 已同治**：`ollama_chat`/`ollama_reachable` 改走模块级 no-proxy `_OPENER`（对齐 `routing.py:57` / `encoder.py:30`），poison-env 防漂移测试 `tests/test_llm_no_proxy.py`（6 门全绿）。
+> 2. **多 doc 混入空 title 分歧——✅ 已消除**：Python `capture_documents` 改为全量预校验（拒绝在先零写入），与 Rust 前门一致。
+> 3. **decay UPDATE OCC 分歧——✅ 已消除**：Rust `capture_domain.rs` 补 `pg.update_decay` 同款轻量 UPDATE（`decay_score=0, version_seq+1` → 2），不弱化 capture「decay 初始化」契约。
+> 4. **`valid_from` 时区分歧——✅ 已消除**：`ingest.py` 默认改 aware UTC（`datetime.now(timezone.utc)`，对齐 Rust `now_rfc3339()`）；防漂移测试 `tests/test_capture_divergence_fixes.py`。
+> 5. **D2（Rust 前门不发 audit）——维持有意分歧**：协议面无差异；若后续接 audit sink 须回补（本条不变）。
+> 6. **kill-switch 移除评估——条款未触发**：`WEB_CAPTURE`/`MCP_CAPTURE`/`MCP_ENCODER` 三阀维持；0019 §四 D 触发器（生产 Rust 数据路径稳定 ≥30 天，sB3 落地 2026-12-02）未到期，到期另行评估。
+> 对应门实跑见收口当日 `make test` / `cargo test` / `app replay` 记录；本条不改动 §四已收口实证。
 
 ## 三、技术损益
 
@@ -83,7 +92,7 @@ ADR-0018 判定 search/ingest/routing「不能仅凭代价翻案，须先有可�
   拍板接受的配套代价（入册为约束）：① transport 进入生产证明面——须以 cassette / 本地 fake Ollama / 故障注入 case 钉住；② Python 侧两套代理姿势不一致（encoder no-proxy opener vs `routing.py:83/:105` 裸 `urlopen` 随 env 代理），Rust 统一姿势由 sB1b 设计票定并落文档；③ `degrade_reason` 现为 `str(urllib 错误)` 字节串，Rust transport 的错误字符串口径在 sB1b 验收前须定；④ HTTP 客户端为新增依赖，选型须守 R19「依赖最少」并与 `db.rs` current-thread runtime 相处。落档：方案 (a) Python 薄适配器（原推荐，优势为零改判）与 (c) 递延**被否**。
   **✅ 四条约束已随 sB1b 落地（2026-12-02，commit `96aa84b`，§四 sB1b 同款实证）**：① cassette/故障注入 = `scripts/fake_ollama.py` + `unit-encoder-transport-*` 金标；② 代理姿势定稿 = query 侧 transport 统一 **no-proxy**（对齐 `encoder.py:30`），`routing.py` env-proxy 隐患**转记 sB2**（capture 侧 `/api/chat` 接线时同治）；③ degrade 口径定稿 = **混合口径**（条数/维度不符镜像 oracle 字面、网络失败发固定字面量 `embed 调用失败: transport error`）；④ HTTP 客户端选型 = **手写极简 HTTP/1.1 over `tokio::net`**，零新 crate、仅 tokio feature，与 `db.rs` current-thread runtime 共 `block_on`——守 R19、`test_r19_guard` 未触。**`zkc_query` 的 MCP tool schema 暴露 `encoder` 入参——已由 sB1c 落地**（2026-12-02，commit `51dbeed` / PR #9）：schema += `encoder` 全可选、`required` 仍 `[query]` 向后兼容；**口径 i**（zj 2026-12-02 拍板）本机 Ollama `/api/embed` 视为同机 IPC、不算 egress → `egress` 保持 `[]`、「零网络面」措辞不变，仅 3 条快照派生录制 case 重录。详见 §四 sB1c 子票与 §七「sB1c 口径 i 边界」。
 - **Open-2 Web capture 写入口**——✅ 已拍板（2026-12-02，zj）：**(ii) web 改经 Rust 前门**；(i) 豁免留痕（caveat 不消除，与「定 Destination、逐片接生产」相悖）、(iii) 写入口收敛 MCP（伤 web 快捕获 UX，web 读面骨架 P4.2/P5.2 不动无必要）均否决。已随 sB3 落地（§四）。
-- **Open-3 补录面清单**：§决策摘要 4 所列分支，逐片接线前的最低录制覆盖面与是否引入 fuzz 对照，随各 sB 片开票时定。
+- **Open-3 补录面清单**——✅ 已收口（2026-12-03）：sB1/sB2/sB3 各片开票时均已逐片定最低录制覆盖面（缺口面补录 + 双退路实测 + fuzz 对照未引入，各片 context-*.md 与 §四实证为准），三片全收口后本项无余留。
 
 ## 六、批准后连带动作（拍板接受后执行）
 
