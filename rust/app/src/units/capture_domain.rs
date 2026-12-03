@@ -8,9 +8,8 @@
 //!   injection markers (capture.py:103) → health no-proxy 探活（routing.py:317）→
 //!   /api/chat decision（signal A）→ 词法 fit+predict（signal B, D3 全量移植）→
 //!   sA2 merge（routing_domain::run_merge 复用）→ node INSERT（pg.py:112-137 insert 分支）→
-//!   VAGUE ⇒ review_queue 'classify' enqueue（pg.py:875-888）→ decay 初始化 = 0.0
-//!   （新 node review_interval=None ⇒ compute_decay_score 恒 0，decay.py:96-98；UPDATE 写 0
-//!   值不改变任何可观察列，故省略——记账见 context-sB2.md）。
+//!   VAGUE ⇒ review_queue 'classify' enqueue（pg.py:875-888）→ decay 初始化 UPDATE
+//!   （pg.py:331-360 update_decay 轻量路径同款：decay_score=0 + version_seq+1）。
 //!
 //! Byte-parity 口径：
 //!   * 随机值（gen_random_uuid node id）在录制面经 [`project`] 哑成 `"<uuid>"`（D1 拍板：
@@ -18,9 +17,8 @@
 //!     dump.sh 谓词排除（sA3 先例）→ effects 既有基线不变。
 //!   * audit 事件（capture.py:113-133）Rust 前门**不发**（D2 拍板：MCP 响应体不含 audit，
 //!     协议面无差异；有意分歧记 ADR-0022 §七）。
-//!   * 逐 doc 校验顺序：生产 `capture.py` 是循环内惰性校验（前几条已入库后才可能撞空 title）；
-//!     本实现沿用 mcp_stdio 既有 pre-ingest 全量预校验（拒绝在先、零写入），多 doc 混入空
-//!     title 时与生产差异已记 context-sB2.md 雷区。
+//!   * 逐 doc 校验：全量预校验（拒绝在先、零写入）——Python capture.py 同日消除惰性校验
+//!     分歧后两侧一致（余留清单 #2 全清，2026-12-03）。
 
 use serde_json::{Map, Value, json};
 
@@ -247,9 +245,20 @@ pub(crate) async fn run_capture(
             .map_err(|e| format!("enqueue: {e}"))?;
         }
 
-        // decay 初始化：新 node review_interval=None ⇒ compute_decay_score 恒 0.0（decay.py:96-98）；
-        // UPDATE 写 0 不改任何列值，省略（响应体照写 0.0，capture.py:108/131）。
+        // decay 初始化（余留清单 #3 分歧消除，2026-12-03）：新 node review_interval=None
+        // ⇒ compute_decay_score 恒 0.0（decay.py:96-98）。此前省略 UPDATE 导致 Rust 新行
+        // version_seq=1，与生产 `pg.update_decay` +1 → 2 的 OCC 语义分歧；现补同款轻量
+        // UPDATE（decay_score 是派生列，不写 node_history、不 bump tx_from，pg.py:331-360）。
         let score = 0.0f64;
+        sqlx::query(
+            "UPDATE public.node SET decay_score = $1, version_seq = version_seq + 1 \
+             WHERE id = $2::uuid",
+        )
+        .bind(score)
+        .bind(&new_id)
+        .execute(&pool)
+        .await
+        .map_err(|e| format!("decay init: {e}"))?;
         let untrusted = !markers.is_empty();
         if untrusted {
             untrusted_items += 1;
