@@ -457,6 +457,22 @@ class PgNodeRepository(NodeRepository):
         )
         self._conn.commit()
 
+    def mark_read(self, node_id: UUID, state: str, at: datetime) -> None:
+        """read-later R2：置阅读状态位（轻量路径，同 mark_reviewed/archive）。
+
+        只改派生列 reading_state 并自增 version_seq 保活 OCC；不写 node_history、
+        不 bump tx_from（阅读进度非双时态事实）。node 不存在则无行被更新（no-op）。
+        """
+        cur = self._conn.cursor(row_factory=dict_row)
+        if self._lock_hook is not None:
+            self._lock_hook()
+        cur.execute(
+            "UPDATE public.node SET reading_state=%(state)s, version_seq = version_seq + 1 "
+            "WHERE id=%(id)s RETURNING version_seq",
+            dict(state=state, id=node_id),
+        )
+        self._conn.commit()
+
     def tombstone(self, node_id: UUID, at: datetime) -> None:
         """墓碑软删：经 save 完整版本链路径写历史快照 + bump version_seq（非轻量路径）。
         幂等：对已墓碑节点保持原墓碑时刻。"""
@@ -507,6 +523,7 @@ class PgNodeRepository(NodeRepository):
             embedding_4096=_sql_to_vec(d.get("embedding_4096")),
             archived_at=d.get("archived_at"),
             deleted_at=d.get("deleted_at"),
+            reading_state=d.get("reading_state", "unread"),
             baseline_interval=d.get("baseline_interval"),
             interval_source=d.get("interval_source", "auto"),
             version_seq=d.get("version_seq", 1),

@@ -14,10 +14,14 @@ modes:
   interval --node-id U --interval-seconds S --interval-source SRC [--expect-version N]
           pg.py:362 set_interval 事实路径：先 _locked_snapshot 快照入历史再 UPDATE，
           --expect-version 未命中 → ConcurrentModification（事务回滚，快照不入历史）。
-  reviewed --node-id U [--times 2]
-          pg.py:432 mark_reviewed 轻量路径：last_reviewed_at=at, decay_score=0，不入历史、
-          不 bump tx_from（tk3）。
-  archive --node-id U [--times 2]
+   reviewed --node-id U [--times 2]
+           pg.py:432 mark_reviewed 轻量路径：last_reviewed_at=at, decay_score=0，不入历史、
+           不 bump tx_from（tk3）。
+   read --node-id U --state read|studied|unread [--times 2]
+           read-later R2 · pg.py:460 mark_read 轻量路径：reading_state=state，version_seq 每次
+           自增（无幂等守卫），不入历史、不 bump tx_from。--state 决定写入值；投影额外透出
+           reading_state（该列非 dump 列 ⇒ 写入面唯一可观察处即 stdout 投影）。
+   archive --node-id U [--times 2]
           pg.py:448 archive 轻量路径 + 幂等守卫（archived_at IS NULL）：二次调用 no-op、
           version_seq 不再自增（tk3）。
   embedding --node-id U --column embedding|embedding_4096 [--lead N]
@@ -80,6 +84,10 @@ def _projection(store, node_id: UUID, mode: str, error: str | None = None) -> di
         "decay_score": node.decay_score,
         "interval_source": node.interval_source,
     }
+    if mode == "read":
+        # read-later R2: reading_state is the write's only stdout-observable column
+        # (not in dump.sh ⇒ effects stay seeded-baseline; parity is locked here).
+        out["reading_state"] = node.reading_state
     if error is not None:
         out["error"] = error
     return out
@@ -88,7 +96,7 @@ def _projection(store, node_id: UUID, mode: str, error: str | None = None) -> di
 def main() -> int:
     ap = argparse.ArgumentParser(description="ZKC node 写面契约（JSON）")
     ap.add_argument("--mode", default="save",
-                    choices=["save", "decay", "interval", "reviewed", "archive",
+                    choices=["save", "decay", "interval", "reviewed", "read", "archive",
                              "embedding", "assembly", "audit", "purge",
                              "history", "bytrack", "schedulable",
                              "ctx-members", "ctx-for-node", "misc-reads", "attn-reads"])
@@ -100,6 +108,7 @@ def main() -> int:
     ap.add_argument("--interval-seconds", dest="interval_seconds", type=int, default=None)
     ap.add_argument("--interval-source", dest="interval_source", default="replay")
     ap.add_argument("--expect-version", dest="expect_version", type=int, default=None)
+    ap.add_argument("--state", default="read")
     ap.add_argument("--column", default="embedding")
     ap.add_argument("--lead", type=int, default=9)
     ap.add_argument("--at", default="2026-05-01T00:00:00+00")
@@ -120,7 +129,7 @@ def main() -> int:
     node_id = UUID(args.node_id)
     # 预检只用于节点写面 mode；embedding 缺节点 KeyError 由生产抛（pg.py:296），
     # audit 的 node_id 刻意无 FK、purge 对缺节点静默 no-op（pg.py hard_delete 语义）。
-    if args.mode in ("save", "decay", "interval", "reviewed", "archive") \
+    if args.mode in ("save", "decay", "interval", "reviewed", "read", "archive") \
             and store.nodes.get(node_id) is None:
         print(json.dumps(
             {"error": f"ValueError: node {args.node_id} not found"},
@@ -158,6 +167,16 @@ def main() -> int:
         for _ in range(max(1, args.times)):
             store.nodes.mark_reviewed(node_id, at)
         print(json.dumps(_projection(store, node_id, "reviewed"),
+                         ensure_ascii=False, indent=2))
+        return 0
+
+    if args.mode == "read":
+        # read-later R2: mark_read 轻量派生写（无幂等守卫 ⇒ times 每次都自增 version_seq）。
+        # pg.py mark_read 收 at 但不入 SQL（阅读进度非时间戳事实），与此一致。
+        at = datetime.datetime.fromisoformat(args.at)
+        for _ in range(max(1, args.times)):
+            store.nodes.mark_read(node_id, args.state, at)
+        print(json.dumps(_projection(store, node_id, "read"),
                          ensure_ascii=False, indent=2))
         return 0
 

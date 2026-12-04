@@ -1,0 +1,9 @@
+{
+  "node_id": "00000000-0000-0000-0000-000000000001",
+  "mode": "read",
+  "version_seq": 2,
+  "history_len": 1,
+  "decay_score": 0.95,
+  "interval_source": "auto",
+  "reading_state": "read"
+}

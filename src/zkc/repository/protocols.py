@@ -111,6 +111,15 @@ class NodeRepository(ABC):
         """
 
     @abstractmethod
+    def mark_read(self, node_id: UUID, state: str, at: datetime) -> None:
+        """read-later R2：置阅读状态位（unread/read/studied）。
+
+        轻量派生更新（同 mark_reviewed/archive）：只改 reading_state 列并自增 version_seq
+        保活 OCC，**不写 node_history、不 bump tx_from**（阅读进度非双时态事实）。
+        state 取值域由调用方（domain）或 DB CHECK 约束保证；node 不存在为 no-op。
+        """
+
+    @abstractmethod
     def tombstone(self, node_id: UUID, at: datetime) -> None:
         """墓碑软删除（ADR-0013 / S1）：置 deleted_at=at（=TTL 起算点）。
 

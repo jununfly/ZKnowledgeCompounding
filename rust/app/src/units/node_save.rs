@@ -126,7 +126,7 @@ pub(crate) async fn run_save(dsn: &str, p: &Value) -> Result<Value, String> {
 pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process::ExitCode> {
     if !matches!(
         name,
-        "save" | "decay" | "interval" | "reviewed" | "archive" | "embedding"
+        "save" | "decay" | "interval" | "reviewed" | "read" | "archive" | "embedding"
             | "history" | "bytrack" | "schedulable" | "misc-reads" | "attn-reads"
     ) {
         return Some(crate::units::fail(format!("unknown node-save fn: {name}")));
@@ -140,6 +140,7 @@ pub fn run(name: &str, args: &[Value], dsn: Option<&str>) -> Option<std::process
         "decay" => crate::db::block_on(run_decay(dsn, &params)),
         "interval" => crate::db::block_on(run_interval(dsn, &params)),
         "reviewed" => crate::db::block_on(run_reviewed(dsn, &params)),
+        "read" => crate::db::block_on(run_read(dsn, &params)),
         "archive" => crate::db::block_on(run_archive(dsn, &params)),
         "embedding" => crate::db::block_on(run_embedding(dsn, &params)),
         "history" => crate::db::block_on(run_history(dsn, &params)),
@@ -371,6 +372,39 @@ async fn run_reviewed(dsn: &str, p: &Value) -> Result<Value, NsErr> {
     }
     let mut tx = pool.begin().await.map_err(|e| format!("begin: {e}"))?;
     let out = projection_tx(&mut tx, &node_id, "reviewed").await?;
+    tx.commit().await.map_err(|e| format!("commit: {e}"))?;
+    Ok(out)
+}
+
+/// read-later R2 · light-path read-state write (pg.py:460 mark_read):
+/// `reading_state=state, version_seq+1` — no node_history write, no tx_from bump, no
+/// FOR UPDATE, no OCC guard, no idempotence guard (repeated `times` bumps version_seq
+/// every call, unlike archive). Mirrors the harness `scripts/zkc_node_save.py --mode read`
+/// driving `store.nodes.mark_read`. `at` is accepted by pg.py's signature but unused by the
+/// SQL (reading progress is not timestamped) → also ignored here.
+async fn run_read(dsn: &str, p: &Value) -> Result<Value, NsErr> {
+    let node_id = p.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let state = p
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("read")
+        .to_string();
+    let times = p.get("times").and_then(Value::as_i64).unwrap_or(1).max(1);
+
+    let pool = crate::db::acquire(dsn).await?;
+    for _ in 0..times {
+        sqlx::query(
+            "UPDATE public.node SET reading_state = $2, version_seq = version_seq + 1 \
+             WHERE id = $1::uuid RETURNING version_seq",
+        )
+        .bind(&node_id)
+        .bind(&state)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|e| format!("update: {e}"))?;
+    }
+    let mut tx = pool.begin().await.map_err(|e| format!("begin: {e}"))?;
+    let out = projection_tx(&mut tx, &node_id, "read").await?;
     tx.commit().await.map_err(|e| format!("commit: {e}"))?;
     Ok(out)
 }
@@ -987,18 +1021,27 @@ async fn projection_tx<'a>(
     node_id: &str,
     mode: &str,
 ) -> Result<Value, String> {
-    let row = sqlx::query(
-        // decay_score goes through ::text then f64 parse — mirroring psycopg's real→str→float
-        // round-trip so the JSON number is the same double (the f32→f64 widening would print
-        // 0.949999988079071 instead of 0.95; the cross-language real-precision pitfall
-        // documented in ADR-0019 §二).
+    // decay_score goes through ::text then f64 parse — mirroring psycopg's real→str→float
+    // round-trip so the JSON number is the same double (the f32→f64 widening would print
+    // 0.949999988079071 instead of 0.95; the cross-language real-precision pitfall
+    // documented in ADR-0019 §二).
+    // read-later R2: `reading_state` is the write's only stdout-observable column
+    // (mark_read changes neither decay/archived, and version_seq/reading_state are not
+    // dumped by dump.sh). Emitted ONLY for mode=="read" so every other mode's recorded
+    // golden stays byte-identical (no churn across the existing app-cases).
+    let read_extra = mode == "read";
+    let sql = if read_extra {
+        "SELECT version_seq, decay_score::text AS decay_score, interval_source, reading_state \
+         FROM public.node WHERE id = $1::uuid"
+    } else {
         "SELECT version_seq, decay_score::text AS decay_score, interval_source \
-         FROM public.node WHERE id = $1::uuid",
-    )
-    .bind(node_id)
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(|e| format!("projection: {e}"))?;
+         FROM public.node WHERE id = $1::uuid"
+    };
+    let row = sqlx::query(sql)
+        .bind(node_id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|e| format!("projection: {e}"))?;
     // recorded-literal: the harness counts `pg.py::history` rows, which UNION-ALLs the
     // current node row onto the chain (same projection run_save mirrors) — hence +1.
     let history_len: i64 = sqlx::query_scalar(
@@ -1011,7 +1054,7 @@ async fn projection_tx<'a>(
     .fetch_one(&mut **tx)
     .await
     .map_err(|e| format!("history_len: {e}"))?;
-    Ok(json!({
+    let mut out = json!({
         "node_id": node_id,
         "mode": mode,
         "version_seq": row.get::<i64, _>("version_seq"),
@@ -1021,5 +1064,9 @@ async fn projection_tx<'a>(
             .parse::<f64>()
             .unwrap_or(0.0),
         "interval_source": row.get::<Option<String>, _>("interval_source"),
-    }))
+    });
+    if read_extra {
+        out["reading_state"] = json!(row.get::<String, _>("reading_state"));
+    }
+    Ok(out)
 }

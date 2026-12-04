@@ -7,6 +7,9 @@ harness gap 修复）。
 
 子命令：
   zkc daily           每日真值收口（替代 /review/api/observe/auto，无需 web 服务）
+                      末尾挂载 read-later 回看候选（R3，只读投影）
+  zkc read --id --state   标记阅读进度（read-later R2）：unread | read | studied
+  zkc revisit [--cap]     列出回看候选（read-later R3，只读投影，不写状态）
   zkc meter [--json]  E1 校准进度仪表（E1 退出判据读数）
   zkc p64 [--json]    PRD §9 P6.4 观察期达成读数（只读，不写埋点）
   zkc decide          人环复审：
@@ -38,6 +41,8 @@ from zkc.calibration import (
     format_p64_human,
 )
 from zkc.repository import get_storage
+from zkc.repository.models import READING_STATES
+from zkc import revisit as RV
 from zkc.review import (
     decide_review,
     record_daily_observation_auto,
@@ -56,6 +61,23 @@ def _make_parser() -> argparse.ArgumentParser:
 
     p_daily = sub.add_parser("daily", help="每日真值收口（无需 web 服务）")
     p_daily.add_argument("--storage", default="pg", help="pg（默认）或 memory")
+    p_daily.add_argument("--revisit-cap", type=int, default=None,
+                         help="回看候选条数上限（默认走 PRD §6 决策 20）")
+
+    p_read = sub.add_parser(
+        "read", help="标记阅读进度（read-later R2）：--id + --state 写一条")
+    p_read.add_argument("--storage", default="pg", help="pg（默认）或 memory")
+    p_read.add_argument("--id", required=True, help="节点 id")
+    p_read.add_argument("--state", required=True, choices=READING_STATES,
+                        help="unread | read | studied")
+    p_read.add_argument("--json", action="store_true", help="输出 JSON")
+
+    p_revisit = sub.add_parser(
+        "revisit", help="列出回看候选（read-later R3，只读投影，不写状态）")
+    p_revisit.add_argument("--storage", default="pg", help="pg（默认）或 memory")
+    p_revisit.add_argument("--cap", type=int, default=None,
+                           help="候选条数上限（默认走 PRD §6 决策 20）")
+    p_revisit.add_argument("--json", action="store_true", help="输出 JSON")
 
     p_meter = sub.add_parser("meter", help="E1 校准进度仪表（E1 退出判据读数）")
     p_meter.add_argument("--storage", default="pg", help="pg（默认）或 memory")
@@ -143,6 +165,44 @@ def dispatch(args: argparse.Namespace, store=None, encoders=None) -> int:
                       f"blocked={sweep_res['blocked']}")
         except Exception as e:  # noqa: BLE001 — 非侵入：月扫失败不影响真值收口
             print(f"  [warn] 月扫跳过: {e}", file=sys.stderr)
+        # R3 回看候选（只读投影，末尾挂载；失败不阻塞真值收口）
+        try:
+            rv = RV.revisit_candidates(
+                store, cap=(args.revisit_cap if args.revisit_cap is not None
+                            else RV.REVISIT_CAP_DEFAULT))
+            print(f"  回看候选: {rv['count']} 条（cap={rv['cap']}）")
+            for it in rv["items"]:
+                print(f"    - [{it['track']}/{it['reading_state']}] {it['title']}")
+        except Exception as e:  # noqa: BLE001 — 非侵入：候选视图失败不影响收口
+            print(f"  [warn] 回看候选跳过: {e}", file=sys.stderr)
+        return 0
+
+    if args.command == "read":
+        try:
+            res = RV.mark_read(store, args.id, args.state)
+        except RV.NodeNotFound as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
+        except (ValueError, KeyError) as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(f"=== ZKC read {args.id} → {res['reading_state']} ===")
+        return 0
+
+    if args.command == "revisit":
+        rv = RV.revisit_candidates(
+            store, cap=(args.cap if args.cap is not None
+                        else RV.REVISIT_CAP_DEFAULT))
+        if args.json:
+            print(json.dumps(rv, ensure_ascii=False, indent=2))
+        else:
+            print(f"=== ZKC 回看候选（{rv['count']} 条 · cap={rv['cap']}）===")
+            for it in rv["items"]:
+                print(f"  - [{it['track']}/{it['reading_state']}] {it['title']} "
+                      f"(decay={it['decay_score']})")
         return 0
 
     if args.command == "meter":

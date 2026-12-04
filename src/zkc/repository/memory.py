@@ -282,6 +282,15 @@ class MemoryNodeRepository(NodeRepository):
         cur.archived_at = at
         cur.version_seq += 1
 
+    def mark_read(self, node_id: UUID, state: str, at: datetime) -> None:
+        # 内存实现：与 PG 轻量路径一致 —— 置 reading_state，自增 version_seq 保活 OCC。
+        # 不 bump tx_from、不写 _versions（阅读进度非双时态事实）。node 缺失 KeyError→no-op。
+        cur = self._rows.get(node_id)
+        if cur is None:
+            return
+        cur.reading_state = state
+        cur.version_seq += 1
+
     def _bump_with_snapshot(self, node_id: UUID) -> Node:
         """墓碑/恢复共用：写一行历史快照（闭合旧版 tx_to）+ bump version_seq。"""
         old = self._rows[node_id]

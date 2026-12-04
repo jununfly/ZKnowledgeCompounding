@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse
 
 from zkc import search as S
 from zkc.encoder import make_encoder_4096
+from zkc import revisit as RV
 
 # R18 加列路径（双列共存）：候选召回默认走 4096 列（qwen3-embedding，
 # R18 实测中文召回合格）；nomic 768 列保留，可用 column="embedding" 切回。
@@ -178,6 +179,7 @@ def search_payload(
             "track": h.node.track,
             "decay": round(h.node.decay_score or 0.0, 3),
             "archived": h.node.archived_at is not None,
+            "reading_state": h.node.reading_state,   # R2 透出
             "snippet": snippet,
             "source": h.source,
             "sim": (round(h.sim, 4) if h.sim is not None else None),
@@ -236,11 +238,38 @@ def register_browse_routes(app, store, encoder=None) -> None:
         decay_max: Optional[float] = None,
         include_archived: bool = False,
         limit: int = 50,
+        mode: Optional[str] = None,
+        cap: int = RV.REVISIT_CAP_DEFAULT,
     ) -> dict:
+        # R3：mode=review-later → 只读回看候选投影；其余走常规双路检索。
+        if mode == "review-later":
+            return RV.revisit_candidates(store, cap=cap)
         return search_payload(
             store, q=q, track=track, decay_min=decay_min, decay_max=decay_max,
             include_archived=include_archived, limit=limit, encoder=enc,
         )
+
+    @router.get("/browse/api/{node_id}")
+    def browse_detail_api(node_id: str) -> dict:
+        """R1 单节点详情端点：全文 + 调度字段 + 版本链摘要；墓碑/缺失→404。"""
+        from fastapi import HTTPException
+        try:
+            return RV.node_detail_view(store, node_id)
+        except RV.NodeNotFound as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:  # 非法 uuid
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.post("/browse/api/{node_id}/read")
+    def browse_read_api(node_id: str, state: str = "read") -> dict:
+        """R2 阅读状态标记（Web 人环主入口）：unread/read/studied；墓碑→404、非法→400。"""
+        from fastapi import HTTPException
+        try:
+            return RV.mark_read(store, node_id, state)
+        except RV.NodeNotFound as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     @router.get("/browse/artifacts/api")
     def artifacts_api() -> dict:

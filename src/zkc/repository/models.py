@@ -36,6 +36,11 @@ class Track(str, Enum):
     UNROUTED = "unrouted"
 
 
+# read-later PRD R2：阅读进度三态（轻量派生列，非双时态事实）。
+# 与 verdict v2 / attention_observation 的「复审」语义正交——这里承载「已存未读/读过/细读」。
+READING_STATES = ("unread", "read", "studied")
+
+
 @dataclass
 class Node:
     """双轨 + 双时态 + decay + 调度字段（对应 schema `node` 当前态 + `node_history` 版本）。
@@ -70,6 +75,9 @@ class Node:
     # 墓碑软删除（ADR-0013 / S1）：NULL=未墓碑；非 NULL=墓碑时刻兼 TTL 起算点。
     # 与 archived_at 正交：归档=退出调度回路仍可查阅，墓碑=全功能不可见且到期真删。
     deleted_at: datetime | None = None
+    # read-later R2：阅读进度三态派生列（unread/read/studied，默认 unread）。
+    # 轻量派生（同 archived_at）：mark_read 维护，不入 node_history、不 bump tx_from。
+    reading_state: str = "unread"
     # D6：基线 interval + 来源（human 不被自动化改写）
     baseline_interval: timedelta | None = None
     interval_source: str = "auto"
@@ -82,6 +90,9 @@ class Node:
             raise ValueError(f"decay_score 必须 ∈[0,1]，收到 {self.decay_score}")
         if self.interval_source not in ("auto", "human"):
             raise ValueError(f"interval_source 必须 ∈{{auto,human}}，收到 {self.interval_source}")
+        if self.reading_state not in READING_STATES:
+            raise ValueError(
+                f"reading_state 必须 ∈{READING_STATES}，收到 {self.reading_state}")
 
 
 @dataclass
